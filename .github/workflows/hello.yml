@@ -1,0 +1,17 @@
+name: Hello GitHub Actions
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+jobs:
+  demo:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Hello DockGuard
+        run: echo "Hello DockGuard AI"
+
+      - name: Check Docker
+        run: docker --version
