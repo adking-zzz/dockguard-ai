@@ -5,8 +5,11 @@ app = Flask(__name__)
 
 @app.route("/")
 def home():
-    return {"message": "Hello DockGuard AI ver 2"}
-
+    return {
+        "message": "Hello DockGuard AI",
+        "version": 2,
+        "pipeline": "GitHub Actions"
+    }
 
 @app.route("/health")
 def health():
