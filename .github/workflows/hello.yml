@@ -5,28 +5,18 @@ on:
     branches: [main]
   workflow_dispatch:
 
-permissions:
-  contents: read
-
 jobs:
   demo:
     runs-on: ubuntu-latest
 
     steps:
-      - name: Checkout source code
-        uses: actions/checkout@v4
+      - name: Build application
+        run: echo "Build successful"
 
-      - name: Hello DockGuard
-        run: echo "Hello DockGuard AI"
+      - name: Security check
+        run: |
+          echo "Security violation detected"
+          exit 1
 
-      - name: Check Docker
-        run: docker --version
-
-      - name: Check source code
-        run: ls -la
-
-      - name: Read Dockerfile
-        run: cat Dockerfile
-
-      - name: Read requirements
-        run: cat requirements.txt
+      - name: Push Docker image
+        run: echo "Pushing Docker image"
