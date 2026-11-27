@@ -15,3 +15,15 @@ jobs:
 
       - name: Check Docker
         run: docker --version
+
+      - name: Check Python
+        run: python3 --version
+
+      - name: Check operating system
+        run: cat /etc/os-release
+
+      - name: Check working directory
+        run: pwd
+
+      - name: List files
+        run: ls -la
