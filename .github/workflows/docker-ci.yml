@@ -1,0 +1,36 @@
+name: Docker CI
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-and-push:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    env:
+      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+
+    steps:
+      - name: Checkout source code
+        uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - name: Build Docker image
+        run: |
+          docker build -t "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA" .
+
+      - name: Login Docker Hub
+        env:
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+
+      - name: Push Docker image
+        run: |
+          docker push "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA"
