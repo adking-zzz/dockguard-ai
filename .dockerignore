@@ -9,3 +9,10 @@ __pycache__
 .vscode
 docs
 *.zip
+reports
+scanners
+tests
+main.py
+policy_engine.py
+policy.yml
+requirements-dockguard.txt
