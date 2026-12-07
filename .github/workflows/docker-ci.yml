@@ -2,6 +2,8 @@ name: Docker CI
 
 on:
   push:
+    branches: [main, 'feature/**']
+  pull_request:
     branches: [main]
   workflow_dispatch:
 
@@ -9,28 +11,59 @@ permissions:
   contents: read
 
 jobs:
-  build-and-push:
-    if: github.ref == 'refs/heads/main'
+  security-gate:
     runs-on: ubuntu-latest
-    env:
-      DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-
+    timeout-minutes: 30
     steps:
       - name: Checkout source code
         uses: actions/checkout@v4.4.0
         with:
           persist-credentials: false
 
+      - name: Set up Python
+        uses: actions/setup-python@v7.1.0
+        with:
+          python-version: '3.12'
+
+      - name: Install DockGuard dependencies
+        run: python -m pip install -r requirements-dockguard.txt
+
+      - name: Run unit tests
+        run: python -m unittest discover -s tests -v
+
       - name: Build Docker image
+        run: docker build -t "dockguard-demo:$GITHUB_SHA" .
+
+      - name: DockGuard security gate
+        id: gate
         run: |
-          docker build -t "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA" .
+          image_id=$(docker image inspect --format '{{.Id}}' "dockguard-demo:$GITHUB_SHA")
+          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
+          python main.py --image "$image_id" --report reports/security-report.json
+
+      - name: Upload security report
+        if: ${{ always() && steps.gate.outcome != 'skipped' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dockguard-security-report
+          path: reports/security-report.json
+          if-no-files-found: warn
+          retention-days: 14
 
       - name: Login Docker Hub
+        if: ${{ success() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
           printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
 
       - name: Push Docker image
+        if: ${{ success() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          SCANNED_IMAGE_ID: ${{ steps.gate.outputs.image_id }}
         run: |
+          test -n "$SCANNED_IMAGE_ID"
+          docker tag "$SCANNED_IMAGE_ID" "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA"
           docker push "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA"

@@ -2,7 +2,11 @@
 venv/
 __pycache__/
 *.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
 .env
 .env.*
 .vscode/
 *.zip
+/reports/
