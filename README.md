@@ -1,30 +1,48 @@
 # DockGuard AI
 
-Student project: automated security review of source code, Dockerfiles and Docker images before publication to Docker Hub using GitHub Actions.
+Student project: automated security review of Python source, Dockerfiles and Docker images before publication to Docker Hub using GitHub Actions.
 
-## Current scope (Day 3)
+## Components
 
-A minimal Flask demo app. Security scanners, policy enforcement, AI Agent and CI/CD integration are planned, not implemented yet.
+- `scanners/code_scanner.py`: AST-based detection of selected hardcoded Python secrets.
+- `scanners/docker_scanner.py`: selected Dockerfile security rules.
+- `scanners/trivy_scanner.py`: exports a local image, scans it with a pinned official Trivy container, and normalizes vulnerability findings.
+- `policy_engine.py`, `policy.yml`: deterministic security gate. Required scanner errors or invalid policy block release.
+- `main.py`: CLI that scans Git-tracked Python files, Dockerfile and image and writes a JSON report.
+- `.github/workflows/docker-ci.yml`: tests, build, security gate, report artifact, conditional publication on main only.
 
-## Run with Docker
+AI Agent and the reusable Custom GitHub Action are planned, not implemented here. PASS means the configured checks passed, not that the application is completely secure.
+
+## Local setup and scan
+
+Requirements: Python 3.12 or newer (3.13 is fine), Git, Docker Desktop in Linux container mode / Docker Engine, Internet access for image pulls and Trivy database updates. From the Git repository root:
 
 ```sh
-docker build -t dockguard-demo:v1 .
-docker run -d -p 127.0.0.1:5000:5000 --name dockguard-demo dockguard-demo:v1
+python -m pip install -r requirements-dockguard.txt
+python -m unittest discover -s tests -v
+docker build -t dockguard-demo:local .
+python main.py --image dockguard-demo:local
 ```
 
-Open http://localhost:5000/ or http://localhost:5000/health.
+Stage new Python files with `git add` before scanning them; the source scope is the Git index (the actual file contents are read from the working tree). The report is written to `reports/security-report.json`. Exit 0 = PASS; exit 1 = FAIL; unexpected execution/report errors also fail with nonzero exit. Trivy runs in Docker without mounting the Docker socket; the image archive is temporary and a named volume caches the vulnerability database. The first scan can be slow. No standalone Trivy installation is needed. Raw Trivy metadata/history and raw secret values from the code/Dockerfile scanners are not included in the report. Review reports before sharing them.
 
-| Endpoint | Method | Expected JSON |
-| --- | --- | --- |
-| `/` | GET | `{"message":"Hello DockGuard AI"}` |
-| `/health` | GET | `{"status":"healthy"}` |
+## Policy and limitations
 
-Stop and remove the demo container:
+`policy.yml` blocks all seven initial code/Dockerfile rules, any CRITICAL or UNKNOWN image finding, and more than five HIGH image findings. Counts are vulnerability findings, not distinct CVE IDs. Do not relax a policy simply to force a green result. Rules and thresholds are a project-specific demo policy. Code and Dockerfile scanners are limited heuristics, not complete analyzers. Dockerfile checks require an explicit non-root USER in the final stage; complex syntax may be rejected. The project supports tracked Python source and Linux-container images; other languages and unsupported scan targets are not certified. A missing or empty Trivy target list fails closed.
+
+On GitHub, feature branches and pull requests are checked without Docker Hub publication; only a successful main run publishes the exact scanned image ID. Configure `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as repository secrets, restrict write access and protect main against unreviewed changes. A user allowed to change the workflow or policy can alter the gate, so this is not an independent production security boundary.
+
+## Demo Flask app
+
+```sh
+docker run -d -p 127.0.0.1:5000:5000 --name dockguard-demo dockguard-demo:local
+```
+
+Open http://localhost:5000/ or http://localhost:5000/health. The app uses the Flask development server for demonstrations only. Publishing the image does not deploy it to production.
 
 ```sh
 docker stop dockguard-demo
 docker rm dockguard-demo
 ```
 
-This app uses Flask's development server for local demonstrations only. It is not a production deployment. The health endpoint only checks that the application responds.
+See `docs/security-gate-testing.md` for the acceptance-test plan.

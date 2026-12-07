@@ -9,3 +9,4 @@ htmlcov/
 .env.*
 .vscode/
 *.zip
+/reports/
