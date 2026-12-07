@@ -2,99 +2,67 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from scanners.docker_scanner import scan_file
+from scanners.code_scanner import scan_file
 
 
-class TestDockerScanner(unittest.TestCase):
+class TestCodeScanner(unittest.TestCase):
 
     def scan(self, source):
         with tempfile.TemporaryDirectory() as folder:
-            path = Path(folder) / "Dockerfile"
+            path = Path(folder) / "sample.py"
             path.write_text(source, encoding="utf-8")
             return scan_file(path)
 
-    def test_safe_dockerfile(self):
+    def test_password(self):
         findings = self.scan(
-            "FROM python:3.12-slim\n"
-            "WORKDIR /app\n"
-            "USER appuser\n"
+            'password = "demo-password-123"'
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["rule_id"], "CODE-001")
+
+    def test_api_key(self):
+        findings = self.scan(
+            'api_key = "demo-api-key"'
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["rule_id"], "CODE-002")
+
+    def test_token(self):
+        findings = self.scan(
+            'access_token = "demo-token"'
+        )
+
+        self.assertEqual(len(findings), 1)
+        self.assertEqual(findings[0]["rule_id"], "CODE-003")
+
+    def test_safe_code(self):
+        findings = self.scan(
+            'import os\n'
+            'password = os.getenv("DB_PASSWORD")'
         )
 
         self.assertEqual(findings, [])
 
-    def test_root_user(self):
+    def test_comment(self):
         findings = self.scan(
-            "FROM python:3.12-slim\n"
-            "USER root\n"
+            '# password = "demo-password"'
+        )
+
+        self.assertEqual(findings, [])
+
+    def test_secret_not_exposed(self):
+        findings = self.scan(
+            'password = "demo-password-123"'
         )
 
         self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["rule_id"], "DOCKER-001")
+        self.assertNotIn("demo-password-123", str(findings))
 
-    def test_missing_user(self):
-        findings = self.scan(
-            "FROM python:3.12-slim\n"
-            "WORKDIR /app\n"
-        )
-
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["rule_id"], "DOCKER-001")
-
-    def test_latest_tag(self):
-        findings = self.scan(
-            "FROM python:latest\n"
-            "USER appuser\n"
-        )
-
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["rule_id"], "DOCKER-002")
-
-    def test_chmod_777(self):
-        findings = self.scan(
-            "FROM python:3.12-slim\n"
-            "RUN chmod 777 /app\n"
-            "USER appuser\n"
-        )
-
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["rule_id"], "DOCKER-003")
-
-    def test_hardcoded_secret(self):
-        findings = self.scan(
-            "FROM python:3.12-slim\n"
-            "ENV DB_PASSWORD=demo-password-123\n"
-            "USER appuser\n"
-        )
-
-        self.assertEqual(len(findings), 1)
-        self.assertEqual(findings[0]["rule_id"], "DOCKER-004")
-
-        self.assertNotIn(
-            "demo-password-123", str(findings)
-        )
-
-    def test_multiple_errors(self):
-        findings = self.scan(
-            "FROM python:latest\n"
-            "RUN chmod 777 /app\n"
-            "ENV API_KEY=demo-key\n"
-            "USER root\n"
-        )
-
-        rule_ids = {f["rule_id"] for f in findings}
-
-        self.assertEqual(len(findings), 4)
-
-        self.assertEqual(rule_ids, {
-            "DOCKER-001",
-            "DOCKER-002",
-            "DOCKER-003",
-            "DOCKER-004"
-        })
-
-    def test_invalid_dockerfile(self):
-        with self.assertRaises(ValueError):
-            self.scan("WORKDIR /app")
+    def test_invalid_python(self):
+        with self.assertRaises(SyntaxError):
+            self.scan("password =")
 
 
 if __name__ == "__main__":
