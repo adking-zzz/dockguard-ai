@@ -1,65 +1,125 @@
 # DockGuard AI
 
-Student project: automated security review of Python source, Dockerfiles and Docker images before publication to Docker Hub using GitHub Actions.
+Automated security gate for Python source code, Dockerfiles, and container images in GitHub Actions. DockGuard evaluates scan results against a configurable policy before publishing an image to Docker Hub. An optional Gemini agent explains findings and proposes remediation without changing the gate decision.
 
-## Components
+## Features
 
-- `scanners/code_scanner.py`: AST-based detection of selected hardcoded Python secrets.
-- `scanners/docker_scanner.py`: selected Dockerfile security rules.
-- `scanners/trivy_scanner.py`: exports a local image, scans it with a pinned official Trivy container, and normalizes vulnerability findings.
-- `policy_engine.py`, `policy.yml`: deterministic security gate. Required scanner errors or invalid policy block release.
-- `main.py`: CLI that scans Git-tracked Python files, Dockerfile and image and writes a JSON report.
-- `.github/workflows/docker-ci.yml`: tests, build, security gate, report artifact, conditional publication on main only, optional AI analysis.
-- `agent/`: bounded tool calling, evidence-validated AI advice and Markdown reports.
+- AST-based checks for selected hardcoded Python credentials.
+- Dockerfile checks for user configuration, base-image tags, file permissions, and embedded credentials.
+- Container vulnerability scanning with Trivy.
+- Deterministic, fail-closed policy evaluation and machine-readable reports.
+- Conditional publication of the exact scanned image on the `main` branch.
+- Bounded, read-only AI analysis with evidence references and separate advisory reports.
 
-Read-only Gemini AI analysis is available through `agent/ai_agent.py`. The reusable Custom GitHub Action is planned, not implemented here. PASS means the configured checks passed, not that the application is completely secure.
+## Architecture
 
-## Local setup and scan
+```mermaid
+flowchart TD
+    A[GitHub Actions] --> B[Unit tests]
+    B --> C[Build image]
+    C --> D[DockGuard CLI]
+    D --> E[Python scanner]
+    D --> F[Dockerfile scanner]
+    D --> G[Trivy scanner]
+    E --> H[Policy engine]
+    F --> H
+    G --> H
+    P[policy.yml] --> H
+    H --> R[Security report JSON]
+    R --> I{Gate decision}
+    I -->|PASS on main| J[Publish scanned image]
+    I -->|FAIL| K[Block publication]
+    R --> L[Optional AI review]
+    L --> M[AI report Markdown]
+```
 
-Requirements: Python 3.12 or newer (3.13 is fine), Git, Docker Desktop in Linux container mode / Docker Engine, Internet access for image pulls and Trivy database updates. From the Git repository root:
+The diagram shows logical dependencies. In the current CI workflow, publication (when authorized) runs before AI review. The AI review is not a release condition.
+
+## Quick start
+
+Requirements: Python 3.12+, Git, Docker Engine or Docker Desktop in Linux-container mode, and network access to retrieve images, dependencies, and the Trivy vulnerability database. Run from the Git repository root.
 
 ```sh
 python -m pip install -r requirements-dockguard.txt
 python -m unittest discover -s tests -v
-docker build -t dockguard-demo:local .
+docker build --pull -t dockguard-demo:local .
 python main.py --image dockguard-demo:local
 ```
 
-Stage new Python files with `git add` before scanning them; the source scope is the Git index (the actual file contents are read from the working tree). The report is written to `reports/security-report.json`. Exit 0 = PASS; exit 1 = FAIL; unexpected execution/report errors also fail with nonzero exit. Trivy runs in Docker without mounting the Docker socket; the image archive is temporary and a named volume caches the vulnerability database. The first scan can be slow. No standalone Trivy installation is needed. Raw Trivy metadata/history and raw secret values from the code/Dockerfile scanners are not included in the report. Review reports before sharing them.
+The gate writes `reports/security-report.json`. Exit code `0` indicates PASS; exit code `1` indicates FAIL. Other execution failures also prevent a successful gate step. Stage new Python files with `git add` before scanning: the Git index defines the file scope, and the working tree supplies file contents.
 
-## Policy and limitations
+### CLI options
 
-`policy.yml` blocks all seven initial code/Dockerfile rules, any CRITICAL or UNKNOWN image finding, and more than five HIGH image findings. Counts are vulnerability findings, not distinct CVE IDs. Do not relax a policy simply to force a green result. Rules and thresholds are a project-specific demo policy. Code and Dockerfile scanners are limited heuristics, not complete analyzers. Dockerfile checks require an explicit non-root USER in the final stage; complex syntax may be rejected. The project supports tracked Python source and Linux-container images; other languages and unsupported scan targets are not certified. A missing or empty Trivy target list fails closed.
+| Option | Default | Purpose |
+|---|---|---|
+| `--image` | Required | Local image ID or tag |
+| `--root` | `.` | Git repository root |
+| `--dockerfile` | `Dockerfile` | Dockerfile path |
+| `--policy` | `policy.yml` | Policy path |
+| `--report` | `reports/security-report.json` | Output JSON path |
 
-On GitHub, feature branches and pull requests are checked without Docker Hub publication; only a successful main run publishes the exact scanned image ID. Configure `DOCKERHUB_USERNAME` and `DOCKERHUB_TOKEN` as repository secrets, restrict write access and protect main against unreviewed changes. A user allowed to change the workflow or policy can alter the gate, so this is not an independent production security boundary.
+Relative Dockerfile, policy and report paths are resolved from the current working directory, not from `--root`.
 
-## Demo Flask app
+### Security policy
 
-```sh
-docker run -d -p 127.0.0.1:5000:5000 --name dockguard-demo dockguard-demo:local
-```
+The default policy blocks all seven configured Python and Dockerfile rules, any CRITICAL or UNKNOWN image finding, and more than five HIGH image findings. A required scanner error or invalid policy also blocks release. MEDIUM and LOW findings are recorded but have no blocking threshold in version 1.
 
-Open http://localhost:5000/ or http://localhost:5000/health. The app uses the Flask development server for demonstrations only. Publishing the image does not deploy it to production.
+See [Security policy](docs/security-policy.md) for the rule catalog and configuration.
 
-```sh
-docker stop dockguard-demo
-docker rm dockguard-demo
-```
+### Optional AI review
 
-See `docs/security-gate-testing.md` for the acceptance-test plan.
-
-## AI Agent
-
-The AI Agent is optional and advisory. It does not alter `main.py`, `policy.yml`, the gate exit status, or the scanned image. It uses Gemini function calling to read a bounded summary and selected findings from the existing JSON report; no shell execution or source editing tools are exposed. The API receives selected vulnerability metadata (package, ID, version), rule IDs, severities and line numbers, not raw source or paths. Review the provider data terms before sending private package metadata.
-
-Run the security gate first (a FAIL still produces a report), then run:
+Provide `GEMINI_API_KEY` securely through the environment. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` to override it if the model is available to your account. Do not commit credentials.
 
 ```sh
-python -m agent.ai_agent --report reports/security-report.json
+python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
 ```
 
-Supply `GEMINI_API_KEY` via an environment variable, never in source. `GEMINI_MODEL` optionally overrides the default `gemini-3.1-flash-lite`. A missing key produces an honest skipped report. API failure produces an error report and does not change the gate. Output: `reports/ai-report.md`. No additional Python package is required.
+The agent runs against both PASS and FAIL reports. A missing key produces a skipped report; API or response-validation failures produce an error report. Neither changes the security decision. See [AI agent](docs/ai-agent.md) for configuration and limitations.
 
-In GitHub Actions configure the `GEMINI_API_KEY` repository secret and optionally the `GEMINI_MODEL` repository variable. AI runs after the gate/publication steps on main, even when the gate fails, and on manual runs of the trusted `feature/ai-agent` branch; it does not run on pull requests. Only run secret-bearing workflows from code you trust. AI report upload is non-blocking. Results are written to the job summary and artifact `dockguard-ai-report`.
+### Run the sample application
 
-See `docs/ai-agent-testing.md` for test instructions and known limitations.
+```sh
+docker run --rm -p 127.0.0.1:5000:5000 dockguard-demo:local
+```
+
+Open `http://localhost:5000/` or `http://localhost:5000/health`. The included Flask application is a demonstration target, not a production web-server configuration.
+
+## GitHub Actions
+
+The workflow in `.github/workflows/docker-ci.yml` runs tests, builds the application image, scans its image ID, and uploads the security report. Publication is allowed only after a successful gate on `main`, outside pull-request events.
+
+Configure the following repository settings under **Settings > Secrets and variables > Actions**:
+
+| Name | Type | Purpose |
+|---|---|---|
+| `DOCKERHUB_USERNAME` | Secret | Docker Hub account |
+| `DOCKERHUB_TOKEN` | Secret | Registry authentication |
+| `GEMINI_API_KEY` | Secret | Optional AI review |
+| `GEMINI_MODEL` | Variable | Optional model override |
+
+AI review runs on `main` and on manual runs of the trusted `feature/ai-agent` branch. It is skipped on pull requests and ordinary feature pushes. Review code before running any secret-bearing workflow. Reports are available as workflow artifacts for 14 days.
+
+## Validation
+
+The following recorded runs used policy version 1 on December 8, 2026. They compare observed vulnerability findings, not unique CVE IDs. The container base and package update steps changed between the runs.
+
+| Run | Container | Findings | Gate | AI review | Registry push |
+|---|---|---:|---|---|---|
+| [#15](https://github.com/adking-zzz/dockguard-ai/actions/runs/47973132825) | Debian Slim | 243 | FAIL | Success | Skipped |
+| [#17](https://github.com/adking-zzz/dockguard-ai/actions/runs/47979684512) | Alpine | 3 | PASS | Success | Skipped |
+| [#19](https://github.com/adking-zzz/dockguard-ai/actions/runs/47984683441) | Alpine | 3 | PASS | Validation error | Success |
+
+All three runs passed 61 automated tests. The observed finding count fell by 98.77% without changing the policy. This is a case-specific observation, not a general security ranking of distributions.
+
+## Documentation
+
+- [Architecture](docs/architecture.md): components, execution flow and report contract.
+- [Security policy](docs/security-policy.md): supported rules and enforcement.
+- [AI agent](docs/ai-agent.md): configuration, tools and failure handling.
+- [Testing](docs/testing.md): automated tests and integration evidence.
+
+## Scope and limitations
+
+DockGuard currently supports Git-tracked Python files, a limited set of Dockerfile constructs, and Linux container images. The custom scanners are heuristic checks, not comprehensive security analyzers. AI advice must be reviewed by a developer. The base image and application dependencies are not fully locked by digest and version; scan results may also change as vulnerability databases are updated. PASS is not a security certification.
+
+Protect the main branch and review changes to the workflow and policy before merging. A repository writer who can change those files may alter enforcement. Reusable GitHub Action packaging is planned; this repository currently provides a CLI and an application-specific workflow, not a published reusable Action.

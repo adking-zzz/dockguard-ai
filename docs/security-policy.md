@@ -1,0 +1,68 @@
+# Security policy
+
+The deterministic policy engine is the authority for release eligibility. It does not depend on the AI service. Policy version 1 is defined in `policy.yml`.
+
+## Default configuration
+
+```yaml
+version: 1
+block_rules:
+  - CODE-001
+  - CODE-002
+  - CODE-003
+  - DOCKER-001
+  - DOCKER-002
+  - DOCKER-003
+  - DOCKER-004
+image:
+  max_critical: 0
+  max_high: 5
+  max_unknown: 0
+```
+
+Any finding whose code or Dockerfile rule is listed in `block_rules` blocks release, regardless of its severity. Image findings are evaluated using severity counts rather than the code/Dockerfile rule list. These are project-specific policy defaults, not universal industry requirements.
+
+## Rule catalog
+
+| Rule | Severity | Detection |
+|---|---|---|
+| CODE-001 | HIGH | Non-empty string literal assigned directly to `password`, `passwd`, or a name ending with the corresponding underscore suffix |
+| CODE-002 | HIGH | Non-empty string literal assigned directly to `api_key`, `secret_key`, or a matching underscore suffix |
+| CODE-003 | HIGH | Non-empty string literal assigned directly to `token` or a name ending in `_token` |
+| DOCKER-001 | HIGH | Final stage has no explicit, syntactically verifiable non-root `USER` |
+| DOCKER-002 | MEDIUM | External base image has implicit tag, `latest`, or an unverifiable variable-based reference |
+| DOCKER-003 | HIGH | Supported `RUN` instruction contains a matching `chmod 777` command |
+| DOCKER-004 | HIGH | Non-empty literal credential-like value in `ENV` or `ARG`, excluding supported variable references |
+| IMAGE-001 | CRITICAL | Trivy vulnerability finding classified as CRITICAL |
+| IMAGE-002 | HIGH | Trivy vulnerability finding classified as HIGH |
+| IMAGE-003 | Other | Trivy vulnerability finding classified as UNKNOWN, LOW, or MEDIUM |
+
+Rule names and severities describe the current implementation. They do not imply exhaustive coverage of equivalent insecure constructs.
+
+## Image thresholds
+
+| Severity | Maximum allowed | Effect |
+|---|---:|---|
+| CRITICAL | 0 | Any finding blocks |
+| HIGH | 5 | Six or more findings block |
+| UNKNOWN | 0 | Any finding blocks |
+| MEDIUM | No configured limit | Reported only |
+| LOW | No configured limit | Reported only |
+
+Counts are findings, not distinct CVE identifiers. A CVE affecting multiple installed packages may be counted multiple times. UNKNOWN represents undetermined severity, not a harmless issue.
+
+## Enforcement
+
+The policy engine validates the version, exact expected top-level keys, supported blocking rules without duplicate entries, and non-negative integer thresholds. Each of the three required scanners must succeed and provide valid findings. Otherwise the result is FAIL.
+
+The CLI returns exit code `0` for PASS or `1` for FAIL. Scanner or report execution errors also prevent successful CI publication. The workflow requires both a successful gate and an eligible `main` branch event before Docker Hub login and push.
+
+## Configuration and review
+
+Use `--policy path/to/policy.yml` to evaluate an alternative policy. Only supported code and Dockerfile rule IDs can appear in `block_rules`. Review any change to thresholds, rules and CI conditions as a security-sensitive change. Prefer remediating the underlying findings instead of weakening policy to make CI green.
+
+## Coverage limitations
+
+The Python scanner checks direct name assignments of string literals using AST, not all secret locations or data flows. The Dockerfile scanner supports selected syntax and heuristics; it cannot prove the effective runtime UID of arbitrary named users or evaluate all shell behavior. Trivy detects known package vulnerabilities in supported image targets; it does not establish exploitability or complete runtime security. A passing gate does not certify the application as secure.
+
+See [Architecture](architecture.md) for report and scan contracts, and [Testing](testing.md) for verification.

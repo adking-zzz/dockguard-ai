@@ -1,0 +1,91 @@
+# Testing and validation
+
+## Automated tests
+
+Install the DockGuard dependencies and run from the repository root:
+
+```sh
+python -m pip install -r requirements-dockguard.txt
+python -m unittest discover -s tests -v
+```
+
+The suite contains 61 tests in the current implementation:
+
+| Test module | Tests | Coverage |
+|---|---:|---|
+| `test_code_scanner.py` | 7 | Literal credentials, safe assignments, comments, parse errors, no secret value in report |
+| `test_docker_scanner.py` | 11 | Rule detection, multi-stage and multi-line parsing, variable references |
+| `test_trivy_scanner.py` | 7 | Normalization, scan targets, malformed output, Docker/Trivy invocation |
+| `test_policy_engine.py` | 10 | PASS, blocked rules, threshold boundaries, missing/error scanners, validation |
+| `test_security_gate.py` | 4 | CLI-level gate orchestration, invalid policy, scan failure |
+| `test_ai_agent.py` | 12 | Tool access, evidence validation, loop limits, report escaping, gate preservation |
+| `test_agent_reliability.py` | 10 | Retry budget, HTTP failures, candidate diagnostics, model-specific configuration |
+| Total | 61 | |
+
+Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the suite alone does not prove that live external services are working.
+
+## Local integration check
+
+```sh
+docker build --pull -t dockguard-demo:local .
+python main.py --image dockguard-demo:local --report reports/security-report.json
+python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
+```
+
+A gate FAIL can still produce a valid JSON report. Inspect its `decision` and the reasons before starting AI review. Supply the API key securely if AI analysis is required.
+
+To check the application separately:
+
+```sh
+docker run --rm -p 127.0.0.1:5000:5000 dockguard-demo:local
+```
+
+Verify `/` and `/health` respond on port 5000. Inspect the container user if validating runtime privileges. This smoke test is separate from the automated security gate; its execution is not implied by CI success.
+
+## Recorded CI integration evidence
+
+These runs were completed on December 8, 2026. The recorded CI jobs all ran 61 tests successfully. The two base-image variants used the same security policy.
+
+| Run | Commit | Gate | AI status | Tool calls | Docker Hub push |
+|---|---|---|---|---:|---|
+| [#15](https://github.com/adking-zzz/dockguard-ai/actions/runs/47973132825) | `247e651` | FAIL | success | 3 | skipped |
+| [#17](https://github.com/adking-zzz/dockguard-ai/actions/runs/47979684512) | `9e368fe` | PASS | success | 2 | skipped |
+| [#19](https://github.com/adking-zzz/dockguard-ai/actions/runs/47984683441) | `9f23c15` | PASS | error | 2 | success |
+
+Run #15 used Debian Slim and exceeded the HIGH and UNKNOWN limits. Its AI report was successfully produced despite the failed gate. Run #17 used Alpine and passed the same policy; publication was skipped because it ran on a feature branch. Run #19 ran on main after merge, published the scanned image, and correctly isolated an AI JSON/evidence validation error from the gate decision.
+
+### Image comparison
+
+| Severity | #15 Debian Slim | #17 Alpine |
+|---|---:|---:|
+| CRITICAL | 0 | 0 |
+| HIGH | 54 | 1 |
+| MEDIUM | 87 | 1 |
+| LOW | 90 | 1 |
+| UNKNOWN | 12 | 0 |
+| Total | 243 | 3 |
+
+The number of reported findings decreased by 240 (98.77%). The Dockerfile change also introduced package and pip updates; this comparison does not isolate the effect of changing distributions alone. Results depend on the image contents, package ecosystem and vulnerability database at scan time. They do not establish that one Linux distribution is universally more secure.
+
+### AI evidence review
+
+In run #15, the agent requested a summary, eight HIGH findings out of 54, and eight UNKNOWN findings out of 12. Its report produced five recommendations with 16 cited finding IDs; the cited records matched the supplied security report. Coverage was partial. The report omitted several findings with available fixed versions, demonstrating the need for human review and improved evidence selection.
+
+## Regression checklist
+
+The following scenarios should be checked when changing scanner rules, policy, CI orchestration or the agent. Unit tests cover controlled inputs; live scenarios require separate verification.
+
+| Scenario | Expected behavior |
+|---|---|
+| Selected hardcoded credential / insecure Dockerfile | Corresponding rule finding and FAIL under default policy |
+| 5 HIGH vs. 6 HIGH; other checks clean | PASS vs. FAIL |
+| Any CRITICAL or UNKNOWN | FAIL |
+| Invalid policy, missing scanner, scanner execution error | FAIL, no publication |
+| Feature push or pull request | Gate runs; no Docker Hub publication |
+| Trusted manual feature run | AI review may run for PASS or FAIL |
+| Main gate PASS | Publish exact scanned image if registry credentials work |
+| Main gate FAIL | Skip publication |
+| Missing AI key | Skipped AI report; gate unchanged |
+| AI service failure or invalid output | Advisory error; gate unchanged |
+
+Use fake credentials and isolated temporary test inputs for negative cases. Never publish a deliberately vulnerable test image. Record the commit, image ID, policy, scanner version, date, report and relevant workflow URL for new integration results. CI artifacts are retained for 14 days; preserve evidence needed for long-term evaluation separately.
