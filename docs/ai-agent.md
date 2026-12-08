@@ -1,0 +1,88 @@
+# AI agent
+
+The optional Gemini agent explains existing security findings and suggests remediation. The Security Gate remains authoritative. The agent cannot approve a release, change the policy or edit the scanned image.
+
+## Configuration
+
+| Environment variable | Required | Purpose |
+|---|---|---|
+| `GEMINI_API_KEY` | For AI analysis | API authentication; use environment variables or GitHub Secrets |
+| `GEMINI_MODEL` | No | Model override; default `gemini-3.5-flash-lite` |
+
+Model access, quotas, costs and availability depend on the Gemini account. The client uses the Gemini `generateContent` REST endpoint through Python's standard library; no extra SDK is required.
+
+Run the security gate first, then:
+
+```sh
+python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
+```
+
+The report and output paths must be different. The default input is `reports/security-report.json`; the default output is `reports/ai-report.md`.
+
+## Function calling
+
+```mermaid
+sequenceDiagram
+    participant A as Agent loop
+    participant G as Gemini
+    participant T as ReportTools
+    A->>G: Prompt and tool declarations
+    G-->>A: get_scan_summary request
+    A->>T: Read authoritative summary
+    T-->>A: Decision, counts, statuses
+    A->>G: Tool response
+    loop Bounded evidence lookup
+        G-->>A: list_findings request
+        A->>T: Filter and paginate findings
+        T-->>A: Evidence IDs and metadata
+        A->>G: Tool response
+    end
+    G-->>A: Final JSON
+    A->>A: Validate schema and evidence IDs
+    A->>A: Render advisory Markdown
+```
+
+The initial model round requires `get_scan_summary`. If findings exist, the loop requires an evidence lookup before accepting a final answer. Later rounds allow optional follow-up calls; the last round disables tools.
+
+| Tool | Arguments | Result |
+|---|---|---|
+| `get_scan_summary` | None | Gate decision, reasons, scanner statuses, counts |
+| `list_findings` | `scanner`, `severity`, `offset`, `limit` | Matching evidence IDs and selected metadata, with pagination |
+
+`list_findings` defaults to eight results and accepts one to twelve results per call. The order prioritizes code/Dockerfile findings and then severity within the relevant groups. The agent only executes allowlisted tool names and supported arguments.
+
+## Boundaries and validation
+
+| Limit | Value |
+|---|---:|
+| Model rounds | 5 |
+| Tool calls | 8 |
+| Findings per page | 12 |
+| Recommendations | 6 |
+| Input report size | 8,000,000 bytes |
+| HTTP response size | 1,000,000 bytes |
+| HTTP request timeout | 45 seconds |
+
+The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `explanation` and `action`. Referenced IDs must have been returned by an actual tool call. Valid evidence IDs do not establish the semantic correctness of the advice; a developer must review it.
+
+Only selected metadata is sent to Gemini: rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
+
+## Reliability and failure behavior
+
+The REST client retries HTTP 502, 503 and 504 at most twice across the entire agent run. The delay increases exponentially with a small random jitter. Other HTTP errors and invalid JSON are not retried by this mechanism. The client rejects redirects and bounds response size.
+
+| AI status | Meaning | CLI exit code |
+|---|---|---:|
+| `success` | Model response passed validation | 0 |
+| `skipped` | API key not configured | 0 |
+| `error` | API, tool, response-validation or output failure | 2 |
+
+An invalid or missing input report can fail before an AI report is written. When a valid report is available and the model fails, DockGuard writes an advisory error report without modifying the original security report.
+
+GitHub Actions runs AI review on main (whether gate passes or fails) and manual runs of `feature/ai-agent`, excluding pull requests. AI review and its artifact upload use `continue-on-error: true`; inspect the actual `AI status` in logs or the report, not only the job's green status. On main, authorized registry publication precedes AI review.
+
+## Known limitations
+
+Bounded tool access can leave findings uninspected in large reports. The model may return malformed JSON or unsupported evidence references. Such responses are rejected, as observed in [workflow #19](https://github.com/adking-zzz/dockguard-ai/actions/runs/47984683441). The exact invalid field was not logged, so the precise cause is undetermined. The successful real API runs [#15](https://github.com/adking-zzz/dockguard-ai/actions/runs/47973132825) and [#17](https://github.com/adking-zzz/dockguard-ai/actions/runs/47979684512) demonstrate integration but do not guarantee future availability.
+
+See [Testing](testing.md) for verification and [Architecture](architecture.md) for the overall trust boundary.

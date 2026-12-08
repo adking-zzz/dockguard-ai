@@ -1,120 +1,93 @@
-# DockGuard AI — Thiết kế kiến trúc hệ thống
+# Architecture
 
-**Trạng thái:** Bản thiết kế cuối tuần 1; các module kiểm duyệt và AI chưa được triển khai.
+DockGuard separates security detection, enforcement, and advisory analysis. The application image contains the sample Flask application, not the DockGuard scanner or AI agent. The CLI runs on the host or CI runner.
 
-## 1. Bài toán và phạm vi
+## Components
 
-DockGuard AI kiểm tra mã nguồn Python, Dockerfile và Docker image trước khi cho phép GitHub Actions push image lên Docker Hub. Hệ thống kết hợp scanner, chính sách bảo mật và AI Agent; AI không quyết định trạng thái kiểm duyệt. Ứng dụng Flask là đối tượng thực nghiệm. Việc push lên Docker Hub là phân phối image, không đồng nghĩa với triển khai lên production.
+| Component | Implementation | Responsibility |
+|---|---|---|
+| CLI | `main.py` | Collect scanner results, evaluate policy, write JSON and job summary |
+| Python scanner | `scanners/code_scanner.py` | Parse Python AST and detect selected literal credential assignments |
+| Dockerfile scanner | `scanners/docker_scanner.py` | Parse supported instructions and check configuration rules |
+| Image scanner | `scanners/trivy_scanner.py` | Export a local image, run Trivy, normalize vulnerability findings |
+| Policy engine | `policy_engine.py`, `policy.yml` | Validate policy and scanner results, determine PASS or FAIL |
+| AI review | `agent/ai_agent.py`, `agent/tools.py`, `agent/prompts.py`, `agent/gemini_client.py` | Bounded advisory analysis of an existing report |
+| CI orchestration | `.github/workflows/docker-ci.yml` | Tests, build, gate, reports, conditional registry publication |
 
-## 2. Kiến trúc hiện tại
+## Execution flow
 
-```text
-Developer -> GitHub -> GitHub Actions
-                         |
-                      Checkout
-                         |
-                     Docker Build
-                         |
-                    Docker Login
-                         |
-                      Docker Push
-                         |
-                      Docker Hub
+```mermaid
+sequenceDiagram
+    participant CI as GitHub Actions
+    participant CLI as DockGuard CLI
+    participant S as Scanners
+    participant P as Policy engine
+    participant A as AI agent
+    CI->>CI: Test and build image
+    CI->>CLI: Scan exact local image ID
+    CLI->>S: Collect source, Dockerfile and image findings
+    S-->>CLI: Status and normalized findings
+    CLI->>P: Evaluate results against policy.yml
+    P-->>CLI: Decision and reasons
+    CLI-->>CI: JSON report and exit code
+    CI->>CI: Upload security report
+    alt Gate passes on main, not PR
+        CI->>CI: Tag scanned ID and push to Docker Hub
+    else Gate fails or branch not eligible
+        CI->>CI: Skip publication
+    end
+    opt AI eligible and job not cancelled
+        CI->>A: Read security report
+        A-->>CI: Advisory Markdown report
+    end
 ```
 
-## 3. Kiến trúc đề xuất
+The scanner executions are sequential. The policy is loaded before scanning. `collect()` handles expected scan exceptions and preserves the distinction between successful empty findings and scan errors. An invalid policy causes FAIL without executing the scanners.
 
-```text
-Developer -> GitHub Repository -> GitHub Actions
-                                      |
-                                   Checkout
-                                      |
-                               Build Docker Image
-                                      |
-                    +-----------------v------------------+
-                    |         DockGuard AI Action        |
-                    |                                    |
-                    |           Security Scanner         |
-                    |    /            |             \    |
-                    | Code        Dockerfile       Image |
-                    | Scanner       Scanner       Scanner|
-                    |    \            |             /    |
-                    |          Findings / JSON           |
-                    |           /           \            |
-                    |     AI Agent      Policy Engine <-- policy.yml
-                    |         |             |            |
-                    |         +--> Report <-+            |
-                    |                       |            |
-                    +-----------------------v------------+
-                                       PASS / FAIL
-                                      /           \
-                                    PASS          FAIL
-                                     |             |
-                                Login & Push   Block Push
-                                     |
-                                  Docker Hub
-```
+### Image handling
 
-Sơ đồ theo kế hoạch ngày 7: build image trước khi gọi DockGuard AI Action; các scanner cùng cung cấp dữ liệu cho AI Agent và Policy Engine. Có thể tối ưu sau bằng cách kiểm tra mã nguồn/Dockerfile trước build, nhưng đây không phải yêu cầu triển khai tuần 1.
+The workflow tags the built image using the commit SHA and captures its local image ID with `docker image inspect`. The CLI scans that ID; the push step tags the same ID rather than resolving the build tag again.
 
-## 4. Thành phần và trách nhiệm
+Trivy runs in a container pinned by manifest digest in `scanners/trivy_scanner.py`. DockGuard exports the target image with `docker image save` to a temporary archive, mounts that directory read-only, and uses a named volume for Trivy's database cache. The Docker socket is not mounted into Trivy. The temporary directory is removed when the scan finishes or raises an exception. The database is not frozen, so results are time-dependent.
 
-| Thành phần | Đầu vào | Đầu ra | Giai đoạn |
-|---|---|---|---|
-| Code Scanner (`code_scanner.py`) | Mã nguồn Python | Các phát hiện như hardcoded secrets | Tuần 2 |
-| Dockerfile Scanner (`docker_scanner.py`) | Dockerfile | Vi phạm quy tắc cấu hình | Tuần 2 |
-| Image Scanner (`trivy_scanner.py`) | Docker image | Lỗ hổng từ Trivy | Tuần 2 |
-| Security Policy (`policy.yml`) | Tiêu chuẩn do người dùng cấu hình | Điều kiện kiểm duyệt | Tuần 2 |
-| Policy Engine (`policy_engine.py`) | Findings, trạng thái scanner, policy | PASS/FAIL và lý do | Tuần 2 |
-| AI Agent | Kết quả đã chuẩn hóa | Giải thích, đề xuất khắc phục | Tuần 3 |
-| Security Report | Findings, quyết định, giải thích AI nếu có | Báo cáo Markdown | Tuần 3 |
-| Custom GitHub Action | Mã nguồn, image, policy | Báo cáo và trạng thái thực thi | Tuần 4 |
+## Report contract
 
-## 5. Luồng xử lý
+`reports/security-report.json` is the authoritative gate result. Its top-level fields are:
 
-1. Developer push code lên nhánh main; GitHub Actions khởi chạy workflow.
-2. Runner checkout mã nguồn và build image gắn tag theo commit SHA.
-3. DockGuard AI thực hiện ba nhóm kiểm tra, thu thập trạng thái thực thi và chuẩn hóa kết quả.
-4. Policy Engine đọc `policy.yml` và đánh giá kết quả, độc lập với AI Agent.
-5. AI Agent hỗ trợ giải thích và đề xuất khắc phục dựa trên dữ liệu quét; không được thay đổi quyết định kiểm duyệt.
-6. Hệ thống xuất báo cáo gồm kết quả scanner, trạng thái kiểm duyệt và nội dung AI nếu có.
-7. Nếu PASS, bước login/push được phép chạy. Nếu FAIL hoặc scanner bắt buộc gặp lỗi, bước kiểm duyệt trả về mã khác 0 và bước push bị bỏ qua.
+| Field | Type | Meaning |
+|---|---|---|
+| `decision` | string | `PASS` or `FAIL` |
+| `reasons` | array of strings | Blocking policy or execution reasons |
+| `image_counts` | object or null | Counts per severity, null if the image scan is unavailable |
+| `image` | string | Input local image reference (omitted when policy loading fails) |
+| `scanners` | object | Named scanner results |
 
-## 6. Quy tắc an toàn và xử lý ngoại lệ
+Each scanner result contains `status` (`success` or `error`), `findings` (array), and an optional error `message`. Invalid policy reports can contain an empty scanner map.
 
-| Tình huống | Hành vi dự kiến |
-|---|---|
-| Scanner chạy thành công; không vi phạm chính sách | PASS |
-| Phát hiện vi phạm bị chính sách chặn | FAIL |
-| Scanner bắt buộc lỗi, không có kết quả hợp lệ | FAIL, không push |
-| File policy không hợp lệ | FAIL, không push |
-| AI API lỗi hoặc không khả dụng | Vẫn kiểm duyệt theo policy; báo cáo ghi rõ thiếu phân tích AI |
-| Build image thất bại | Workflow thất bại; không push |
-
-PASS chỉ có nghĩa là đáp ứng các điều kiện đã kiểm tra, không chứng nhận an toàn tuyệt đối. Không ghi token, mật khẩu hoặc nội dung secret phát hiện được vào log hoặc gửi sang API AI; chỉ cung cấp dữ liệu đã che thông tin nhạy cảm. Không để AI tự thực thi lệnh hoặc tự sửa mã nguồn trong phạm vi hiện tại.
-
-## 7. Hợp đồng dữ liệu dự kiến (chưa chốt)
-
-Ví dụ một finding đã chuẩn hóa:
+Example normalized finding (illustrative, not an actual scan result):
 
 ```json
 {
-  "scanner": "dockerfile",
-  "rule_id": "DG-D001",
-  "severity": "HIGH",
+  "scanner": "docker_scanner",
+  "rule_id": "DOCKER-001",
   "file": "Dockerfile",
-  "line": 13,
-  "message": "Container configured to run as root"
+  "line": 17,
+  "severity": "HIGH",
+  "message": "Final stage has no verifiable explicit non-root USER"
 }
 ```
 
-Đây là ví dụ giả định, không phải kết quả Dockerfile hiện tại. Trạng thái scanner cần được lưu riêng để phân biệt quét thành công không có finding với lỗi scanner. Schema, quy tắc và cách đặt tên file sẽ được chốt trong tuần 2.
+Image findings additionally include `vulnerability_id`, `package`, `installed_version`, and `fixed_version`; `line` is null. An empty `fixed_version` means no fixed version was reported by the scanner, not proof that none exists.
 
-## 8. Lộ trình triển khai
+## Trust boundaries and failure handling
 
-- Tuần 1: nền tảng Flask, Docker, CI/CD và khảo sát công cụ.
-- Tuần 2: scanner, Trivy, policy và cơ chế PASS/FAIL.
-- Tuần 3: LLM API, tool calling, agent loop, giải thích và báo cáo.
-- Tuần 4: Custom Action, tích hợp, kiểm thử, tài liệu và demo.
+- The Git index defines Python file scope; untracked files are outside that scope. File contents are read from the working tree. Unsupported symbolic links and certain parsing failures are rejected.
+- The gate validates required scanner statuses, supported rules, severity values and policy structure. Missing or invalid required data blocks release.
+- Scanner success indicates successful execution, not absence of findings.
+- The AI agent receives a restricted view of the report, not the raw source files. It has no shell, file-editing or publication tool. Its output is separate from the gate report.
+- The CI workflow uses a read-only GitHub token and repository secrets for external services. Secret-bearing workflows should only execute reviewed code.
+- This is not an independent security boundary against users who can modify workflow or policy files. Branch protection and review are recommended.
 
-Nguồn định hướng: Kế hoạch Project 1 – DockGuard AI (4 tuần) và Kế hoạch tuần 1, mục Ngày 7. Các hợp đồng dữ liệu và quy tắc xử lý ngoại lệ là đề xuất thiết kế chi tiết, chưa phải chức năng đã thực hiện.
+## Related documentation
+
+[Security policy](security-policy.md) | [AI agent](ai-agent.md) | [Testing](testing.md) | [README](../README.md)
