@@ -9,9 +9,10 @@ Student project: automated security review of Python source, Dockerfiles and Doc
 - `scanners/trivy_scanner.py`: exports a local image, scans it with a pinned official Trivy container, and normalizes vulnerability findings.
 - `policy_engine.py`, `policy.yml`: deterministic security gate. Required scanner errors or invalid policy block release.
 - `main.py`: CLI that scans Git-tracked Python files, Dockerfile and image and writes a JSON report.
-- `.github/workflows/docker-ci.yml`: tests, build, security gate, report artifact, conditional publication on main only.
+- `.github/workflows/docker-ci.yml`: tests, build, security gate, report artifact, conditional publication on main only, optional AI analysis.
+- `agent/`: bounded tool calling, evidence-validated AI advice and Markdown reports.
 
-AI Agent and the reusable Custom GitHub Action are planned, not implemented here. PASS means the configured checks passed, not that the application is completely secure.
+Read-only Gemini AI analysis is available through `agent/ai_agent.py`. The reusable Custom GitHub Action is planned, not implemented here. PASS means the configured checks passed, not that the application is completely secure.
 
 ## Local setup and scan
 
@@ -46,3 +47,19 @@ docker rm dockguard-demo
 ```
 
 See `docs/security-gate-testing.md` for the acceptance-test plan.
+
+## AI Agent
+
+The AI Agent is optional and advisory. It does not alter `main.py`, `policy.yml`, the gate exit status, or the scanned image. It uses Gemini function calling to read a bounded summary and selected findings from the existing JSON report; no shell execution or source editing tools are exposed. The API receives selected vulnerability metadata (package, ID, version), rule IDs, severities and line numbers, not raw source or paths. Review the provider data terms before sending private package metadata.
+
+Run the security gate first (a FAIL still produces a report), then run:
+
+```sh
+python -m agent.ai_agent --report reports/security-report.json
+```
+
+Supply `GEMINI_API_KEY` via an environment variable, never in source. `GEMINI_MODEL` optionally overrides the default `gemini-3.1-flash-lite`. A missing key produces an honest skipped report. API failure produces an error report and does not change the gate. Output: `reports/ai-report.md`. No additional Python package is required.
+
+In GitHub Actions configure the `GEMINI_API_KEY` repository secret and optionally the `GEMINI_MODEL` repository variable. AI runs after the gate/publication steps on main, even when the gate fails, and on manual runs of the trusted `feature/ai-agent` branch; it does not run on pull requests. Only run secret-bearing workflows from code you trust. AI report upload is non-blocking. Results are written to the job summary and artifact `dockguard-ai-report`.
+
+See `docs/ai-agent-testing.md` for test instructions and known limitations.

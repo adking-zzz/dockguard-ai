@@ -67,3 +67,23 @@ jobs:
           test -n "$SCANNED_IMAGE_ID"
           docker tag "$SCANNED_IMAGE_ID" "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA"
           docker push "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA"
+
+      - name: AI security analysis
+        id: ai_review
+        if: ${{ !cancelled() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/ai-agent')) }}
+        continue-on-error: true
+        timeout-minutes: 6
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
+        run: python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
+
+      - name: Upload AI report
+        if: ${{ !cancelled() && (steps.ai_review.outcome == 'success' || steps.ai_review.outcome == 'failure') }}
+        continue-on-error: true
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dockguard-ai-report
+          path: reports/ai-report.md
+          if-no-files-found: warn
+          retention-days: 14
