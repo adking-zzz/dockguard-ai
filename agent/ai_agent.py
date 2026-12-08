@@ -12,6 +12,29 @@ from .tools import DECLARATIONS, ReportTools
 
 MAX_ROUNDS = 5
 MAX_CALLS = 8
+# Only log known API enum values, never arbitrary model output or raw payloads.
+FINISH_REASONS = frozenset({
+    "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "SAFETY", "RECITATION",
+    "LANGUAGE", "OTHER", "BLOCKLIST", "PROHIBITED_CONTENT", "SPII",
+    "MALFORMED_FUNCTION_CALL", "UNEXPECTED_TOOL_CALL", "TOO_MANY_TOOL_CALLS",
+    "MISSING_THOUGHT_SIGNATURE", "MALFORMED_RESPONSE", "ESCALATION",
+    "CONTINUATION", "IMAGE_SAFETY", "IMAGE_PROHIBITED_CONTENT",
+    "IMAGE_OTHER", "NO_IMAGE", "IMAGE_RECITATION",
+})
+BLOCK_REASONS = frozenset({
+    "BLOCK_REASON_UNSPECIFIED", "SAFETY", "OTHER", "BLOCKLIST",
+    "PROHIBITED_CONTENT", "IMAGE_SAFETY", "MODEL_ARMOR",
+})
+
+
+def candidate_error(response, candidate, turn):
+    finish = candidate.get("finishReason") if isinstance(candidate, dict) else None
+    feedback = response.get("promptFeedback") if isinstance(response, dict) else None
+    blocked = feedback.get("blockReason") if isinstance(feedback, dict) else None
+    finish = finish if isinstance(finish, str) and finish in FINISH_REASONS else "UNKNOWN"
+    blocked = blocked if isinstance(blocked, str) and blocked in BLOCK_REASONS else "UNKNOWN"
+    return AgentError(f"Gemini returned no usable candidate (round={turn + 1}, "
+                      f"finishReason={finish}, blockReason={blocked})")
 
 
 def validate_answer(text, observed_ids):
@@ -67,18 +90,19 @@ def run_agent(tools, client):
             "generationConfig": {"maxOutputTokens": 4096},
             "store": False,
         })
+        candidate = None
         try:
             candidate = response["candidates"][0]
+            if not isinstance(candidate, dict) or candidate.get("finishReason") not in (None, "STOP"):
+                raise ValueError
             content = candidate["content"]
             parts = content["parts"]
-            if content.get("role") != "model" or not isinstance(parts, list) or not parts:
+            if (content.get("role") != "model" or not isinstance(parts, list) or not parts
+                    or not all(isinstance(p, dict) for p in parts)):
                 raise ValueError
             calls = [p["functionCall"] for p in parts if "functionCall" in p]
-            finish = candidate.get("finishReason")
-            if finish not in (None, "STOP"):
-                raise ValueError
         except (KeyError, IndexError, TypeError, ValueError, AttributeError):
-            raise AgentError("Gemini returned no usable candidate") from None
+            raise candidate_error(response, candidate, turn) from None
         if calls:
             if mode["mode"] == "NONE" or len(tools.trace) + len(calls) > MAX_CALLS:
                 raise AgentError("Tool-call budget exceeded")
@@ -105,6 +129,8 @@ def run_agent(tools, client):
             answer_text = "".join(p.get("text", "") for p in parts if not p.get("thought"))
         except (TypeError, AttributeError):
             raise AgentError("Invalid final response") from None
+        if not answer_text.strip():
+            raise candidate_error(response, candidate, turn)
         return validate_answer(answer_text, tools.seen)
     raise AgentError("Agent exceeded round limit")
 
