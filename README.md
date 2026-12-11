@@ -2,6 +2,13 @@
 
 Automated security gate for Docker projects in GitHub Actions. DockGuard checks Dockerfiles, Linux container images, and Git-tracked Python source against a configurable policy before image publication. An optional Gemini agent explains findings and proposes remediation without changing the gate decision.
 
+## Project 1 demo
+
+- Open the [integration run](https://github.com/adking-zzz/dockguard-ai/actions/runs/48732847786) and download `dockguard-action-integration` from **Artifacts** while it is available.
+- In `clean/`, `security-report.json` records `PASS` for the selected Python service. In `blocked/`, it records `FAIL` and the blocking rule `CODE-001`. The blocked SARIF report locates the synthetic credential at `services/api/config/settings.py:3`.
+- In `node/`, the report shows `code_scanner: not_applicable` and successful Dockerfile and Trivy checks under the fixture policy.
+- For the Gemini advisory, see the [separate historical run #15](https://github.com/adking-zzz/dockguard-ai/actions/runs/47973132825). The integration run exercises the gate without calling Gemini.
+
 ## Features
 
 - AST-based checks for selected hardcoded Python credentials.
@@ -204,10 +211,11 @@ All three runs passed 61 automated tests. The observed finding count fell by 98.
 - [Security policy](docs/security-policy.md): supported rules and enforcement.
 - [AI agent](docs/ai-agent.md): configuration, tools and failure handling.
 - [Testing](docs/testing.md): automated tests and integration evidence.
-- [Project 1 report (DOCX)](docs/bao-cao-project-1-dockguard-ai.docx)
+- [Project 1 report (DOCX, earlier milestone)](docs/bao-cao-project-1-dockguard-ai.docx)
 
 ## Scope and limitations
 
 DockGuard currently supports Git-tracked Python files, a limited set of Dockerfile constructs, and Linux container images. The custom scanners are heuristic checks, not comprehensive security analyzers. AI advice must be reviewed by a developer. The base image and application dependencies are not fully locked by digest and version; scan results may also change as vulnerability databases are updated. PASS is not a security certification.
 
 Protect the main branch and review changes to the workflow and policy before merging. A repository writer who can change those files may alter enforcement.
+
