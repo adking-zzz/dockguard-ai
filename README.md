@@ -166,6 +166,7 @@ All three runs passed 61 automated tests. The observed finding count fell by 98.
 - [Security policy](docs/security-policy.md): supported rules and enforcement.
 - [AI agent](docs/ai-agent.md): configuration, tools and failure handling.
 - [Testing](docs/testing.md): automated tests and integration evidence.
+- [Project 1 report (DOCX)](docs/bao-cao-project-1-dockguard-ai.docx)
 
 ## Scope and limitations
 

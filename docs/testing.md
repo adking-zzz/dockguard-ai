@@ -30,6 +30,8 @@ The [integration workflow](../.github/workflows/action-integration.yml) checks o
 
 This workflow verifies the separate caller and Action paths on a GitHub runner. To validate private-repository distribution, run the README example from an authorized separate GitHub repository using a commit SHA that contains `action.yml`.
 
+[Integration run #1](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506991) passed both cases and uploaded both JSON reports. [Docker CI #22](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506753) also passed on the same commit using the default policy.
+
 ## Local integration check
 
 ```sh
