@@ -52,7 +52,7 @@ To check the application separately:
 docker run --rm -p 127.0.0.1:5000:5000 dockguard-demo:local
 ```
 
-Verify `/` and `/health` respond on port 5000. Inspect the container user if validating runtime privileges. This smoke test is separate from the automated security gate; its execution is not implied by CI success.
+Verify `/` and `/health` respond on port 5000. Docker CI checks both endpoints on a dynamically assigned loopback port before running the security gate.
 
 ## Recorded CI integration evidence
 
@@ -95,7 +95,9 @@ The following scenarios should be checked when changing scanner rules, policy, C
 | Invalid policy, missing scanner, scanner execution error | FAIL, no publication |
 | Feature push or pull request | Gate runs; no Docker Hub publication |
 | Trusted manual feature run | AI review may run for PASS or FAIL |
-| Main gate PASS | Publish exact scanned image if registry credentials work |
+| Main gate PASS with both registry secrets | Authenticate and publish the exact scanned image |
+| Main gate PASS with both registry secrets unset | Complete CI and skip publication |
+| Main gate PASS with one registry secret unset | Fail the login step with a configuration message |
 | Main gate FAIL | Skip publication |
 | Missing AI key | Skipped AI report; gate unchanged |
 | AI service failure or invalid output | Advisory error; gate unchanged |

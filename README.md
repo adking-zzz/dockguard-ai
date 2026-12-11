@@ -46,16 +46,75 @@ The diagram shows logical dependencies. In the current CI workflow, publication 
 
 ## Quick start
 
-Requirements: Python 3.12+, Git, Docker Engine or Docker Desktop in Linux-container mode, and network access to retrieve images, dependencies, and the Trivy vulnerability database. Run from the Git repository root.
+### Run the published demo with Docker
+
+Start Docker in Linux container mode and run the published image. Docker pulls the public image automatically if it is missing locally.
 
 ```sh
-python -m pip install -r requirements-dockguard.txt
-python -m unittest discover -s tests -v
-docker build --pull -t dockguard-demo:local .
-python main.py --image dockguard-demo:local
+docker run --rm --platform linux/amd64 -p 127.0.0.1:8080:5000 adkingnom/dockguard-demo:ed40ab502fa7eebbe85a717a20bc0a5a4122d4e5
 ```
 
-The gate writes `reports/security-report.json`. Exit code `0` indicates PASS; exit code `1` indicates FAIL. Other execution failures also prevent a successful gate step. Stage new Python files with `git add` before scanning: the Git index defines the file scope, and the working tree supplies file contents.
+Open [the demo](http://127.0.0.1:8080/) or [the health endpoint](http://127.0.0.1:8080/health). Press `Ctrl+C` to stop the container.
+
+Install Git and Python 3.12. To build the demo image and run the full gate, start Docker Engine or Docker Desktop in Linux container mode. The install, image build, and Trivy database download need network access.
+
+### 1. Clone and install
+
+```sh
+git clone https://github.com/adking-zzz/dockguard-ai.git
+cd dockguard-ai
+```
+
+On macOS or Linux, run these commands:
+
+```sh
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements-dev.txt
+cp .env.example .env
+```
+
+On Windows PowerShell, run these commands:
+
+```powershell
+py -3.12 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+Copy-Item .env.example .env
+```
+
+The commands below use `python` from the active virtual environment. On PowerShell you can use `.\.venv\Scripts\python.exe` in its place without changing execution policy.
+
+`requirements.txt` lists the demo application's dependencies. `requirements-dockguard.txt` lists the scanner dependencies used by the Action. `requirements-dev.txt` installs both sets and adds dotenv support for local commands.
+
+### 2. Run the tests and Flask demo
+
+```sh
+python -m pip check
+python -m unittest discover -s tests -v
+python -m flask --app app --env-file .env run
+```
+
+Open `http://127.0.0.1:5000/` and `http://127.0.0.1:5000/health`. The health endpoint should return `{"status":"healthy"}`. If the port is busy, set `FLASK_RUN_PORT=8080` in `.env` and open `http://127.0.0.1:8080/health`. The demo serves both routes itself and needs no frontend, database, or CORS configuration. Stop the demo with `Ctrl+C` before using that same host port for Docker.
+
+### 3. Build and scan the Docker image
+
+Run from the repository root with the Docker daemon running:
+
+```sh
+docker info
+docker build --pull -t dockguard-demo:local .
+python main.py --image dockguard-demo:local --sarif-report reports/source-findings.sarif
+```
+
+The gate writes `reports/security-report.json` and returns `0` for PASS or `1` for FAIL. Scan errors fail the gate, and a newly reported package vulnerability can change the decision. Check the JSON report for the reason. Stage new Python files with `git add` before scanning. The Git index determines which files to scan, and scanners read their current contents from disk.
+
+Start the built image and check the same endpoints:
+
+```sh
+docker run --rm -p 127.0.0.1:5000:5000 dockguard-demo:local
+```
+
+The container listens on port `5000`. To use a different host port, replace the mapping with `127.0.0.1:8080:5000`. Flask's built-in server is intended for the demo.
 
 ### CLI options
 
@@ -80,21 +139,13 @@ See [Security policy](docs/security-policy.md) for the rule catalog and configur
 
 ### Optional AI review
 
-Provide `GEMINI_API_KEY` securely through the environment. The default model is `gemini-3.5-flash-lite`; set `GEMINI_MODEL` to override it if the model is available to your account. Do not commit credentials.
+Set `GEMINI_API_KEY` in your local `.env` for Gemini analysis. `GEMINI_MODEL` is optional and defaults to `gemini-3.5-flash-lite`. Keep the key empty to generate a local advisory with `skipped` status and rule-based guidance when findings are available. Git ignores `.env`, and Docker excludes it from the build context.
 
 ```sh
-python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
+python -m dotenv -f .env run -- python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
 ```
 
 The agent runs against both PASS and FAIL reports. A missing key produces a skipped report; API or response-validation failures produce an error report. Neither changes the security decision. See [AI agent](docs/ai-agent.md) for configuration and limitations.
-
-### Run the sample application
-
-```sh
-docker run --rm -p 127.0.0.1:5000:5000 dockguard-demo:local
-```
-
-Open `http://localhost:5000/` or `http://localhost:5000/health`. The included Flask application is a demonstration target, not a production web-server configuration.
 
 ## GitHub Actions
 
@@ -183,14 +234,14 @@ If the repository supports code scanning, grant the job `security-events: write`
 
 ### DockGuard's demo workflow
 
-The workflow in `.github/workflows/docker-ci.yml` runs tests, builds the application image, invokes the local composite action, and uploads JSON and SARIF. Publication is allowed only after a successful gate on `main`, outside pull-request events.
+The workflow in `.github/workflows/docker-ci.yml` runs unit tests, builds the demo image, verifies `/` and `/health` inside the running container, then runs the local Action and uploads JSON and SARIF. Publication requires a successful gate on `main` outside pull-request events and both Docker Hub secrets. When both registry secrets are unset, CI skips publication and can still pass.
 
-Configure the following repository settings under **Settings > Secrets and variables > Actions**:
+Configure optional integrations under **Settings > Secrets and variables > Actions**. The workflow reads these settings from GitHub.
 
 | Name | Type | Purpose |
 |---|---|---|
-| `DOCKERHUB_USERNAME` | Secret | Docker Hub account |
-| `DOCKERHUB_TOKEN` | Secret | Registry authentication |
+| `DOCKERHUB_USERNAME` | Secret | Docker Hub account for optional publication |
+| `DOCKERHUB_TOKEN` | Secret | Docker Hub token for optional publication |
 | `GEMINI_API_KEY` | Secret | Optional AI review |
 | `GEMINI_MODEL` | Variable | Optional model override |
 
