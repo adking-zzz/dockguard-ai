@@ -82,6 +82,13 @@ class TestAgent(unittest.TestCase):
         self.assertEqual(result["recommendations"], [])
         self.assertEqual(t.decision, "PASS")
 
+    def test_reports_non_python_source_as_not_applicable(self):
+        report = fixture(clean=True)
+        report["scanners"]["code_scanner"]["status"] = "not_applicable"
+        tools = ReportTools(report)
+        self.assertEqual(tools.get_scan_summary()["scanners"]["code_scanner"]["status"], "not_applicable")
+        self.assertIn("code_scanner: not_applicable", render_report(tools, "skipped", "gemini-test"))
+
     def test_no_unobserved_findings(self):
         t = ReportTools(fixture())
         with self.assertRaises(AgentError):

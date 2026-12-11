@@ -13,6 +13,10 @@ LEVELS = {"CRITICAL": "error", "HIGH": "error", "MEDIUM": "warning", "LOW": "not
 def build_sarif(report: dict, root: Path) -> dict:
     root = root.resolve()
     scanner_results = report["scanners"]
+    source_scan_complete = (
+        scanner_results.get("code_scanner", {}).get("status") in ("success", "not_applicable")
+        and scanner_results.get("docker_scanner", {}).get("status") == "success"
+    )
     results = []
     for scanner in SOURCE_SCANNERS:
         for finding in scanner_results.get(scanner, {}).get("findings", []):
@@ -40,9 +44,7 @@ def build_sarif(report: dict, root: Path) -> dict:
             "tool": {"driver": {"name": "DockGuard AI", "rules": [
                 {"id": rule} for scanner in SOURCE_SCANNERS for rule in sorted(RULES[scanner])
             ]}},
-            "invocations": [{"executionSuccessful": all(
-                scanner_results.get(scanner, {}).get("status") == "success" for scanner in SOURCE_SCANNERS
-            )}],
+            "invocations": [{"executionSuccessful": source_scan_complete}],
             "results": results,
         }],
     }

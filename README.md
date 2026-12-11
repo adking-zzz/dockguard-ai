@@ -1,6 +1,6 @@
 # DockGuard AI
 
-Automated security gate for Python source code, Dockerfiles, and container images in GitHub Actions. DockGuard evaluates scan results against a configurable policy before publishing an image to Docker Hub. An optional Gemini agent explains findings and proposes remediation without changing the gate decision.
+Automated security gate for Docker projects in GitHub Actions. DockGuard checks Dockerfiles, Linux container images, and Git-tracked Python source against a configurable policy before image publication. An optional Gemini agent explains findings and proposes remediation without changing the gate decision.
 
 ## Features
 
@@ -54,6 +54,8 @@ The gate writes `reports/security-report.json`. Exit code `0` indicates PASS; ex
 |---|---|---|
 | `--image` | Required | Local image ID or tag |
 | `--root` | `.` | Git repository root |
+| `--source-dir` | `.` | Directory to scan for Python source, relative to `--root` |
+| `--source-mode` | `python` | `python` requires tracked Python files. `auto` also supports selected directories with no tracked Python files. |
 | `--dockerfile` | `Dockerfile` | Dockerfile path |
 | `--policy` | `policy.yml` | Policy path |
 | `--report` | `reports/security-report.json` | Output JSON path |
@@ -89,7 +91,7 @@ Open `http://localhost:5000/` or `http://localhost:5000/health`. The included Fl
 
 ### Use DockGuard in another repository
 
-Check out a repository with Git-tracked Python files and build its image in the same job on a Linux runner with Docker. Call the composite action with the local image tag or ID. Replace `COMMIT_SHA` with a DockGuard commit that includes `action.yml`. For a private repository, the caller must have access to the action under GitHub Actions sharing settings.
+Check out the caller's Git repository and build its image in the same job on a Linux runner with Docker. Call the composite action with the local image tag or ID. Replace `COMMIT_SHA` with a DockGuard commit that includes `action.yml`. For a private repository, the caller must have access to the action under GitHub Actions sharing settings.
 
 ```yaml
 name: DockGuard security check
@@ -126,6 +128,8 @@ jobs:
 |---|---|---|
 | `image` | Required | Local image tag or ID |
 | `source-root` | `.` | Git repository checkout directory relative to the workflow workspace |
+| `source-dir` | `.` | Directory within the Git repository to scan for tracked Python files |
+| `source-mode` | `python` | Use `auto` for Docker projects that may have no tracked Python files |
 | `dockerfile` | `Dockerfile` | Dockerfile path relative to `source-root` |
 | `policy` | DockGuard's bundled `policy.yml` | Optional custom policy path relative to `source-root` |
 | `report-dir` | `reports` | Output directory in the caller workspace |
@@ -135,7 +139,20 @@ jobs:
 
 The action scans the caller's source and resolves the image tag to a local `image-id` before scanning. The `security-report`, `sarif-report` and `ai-report` outputs point to the generated files when available. The gate step fails on a policy violation or a scan error. Keep the publication step conditional on gate success and use `image-id` to publish the scanned image.
 
-When `actions/checkout` uses `path: app-src`, build from `app-src` and pass `source-root: app-src` to DockGuard. The scan still covers the Git repository root. The `report-dir` is relative to the workflow workspace.
+When `actions/checkout` uses `path: app-src`, build from `app-src` and pass `source-root: app-src` to DockGuard. Python scanning covers the Git repository by default. The `report-dir` is relative to the workflow workspace.
+
+For a monorepo, use one gate step per image. For example, after building `orders:ci`, scan the Python files in `services/orders` and its Dockerfile with the following step. Findings keep paths relative to the repository root so reviewers can find them in GitHub.
+
+```yaml
+- uses: adking-zzz/dockguard-ai@COMMIT_SHA
+  with:
+    image: orders:ci
+    source-dir: services/orders
+    dockerfile: services/orders/Dockerfile
+    report-dir: reports/orders
+```
+
+Select a directory that includes any shared Python code you want checked. For a Node.js, Go, or Java service, set `source-mode: auto`. If the selected directory has no Git-tracked Python files, the JSON report records `code_scanner: not_applicable`, and the gate still requires successful Dockerfile and Trivy scans. In both modes, an invalid source directory, Git error, or Python parse error fails the gate.
 
 Enable Gemini only in workflows that run trusted code. The action skips AI review for `pull_request` and `pull_request_target` events. On eligible runs it can write `ai-report.md` for either a PASS or a FAIL result. Gemini errors leave the gate result unchanged.
 

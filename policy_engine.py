@@ -36,13 +36,16 @@ def validate_policy(policy: dict) -> None:
         raise ValueError("Image thresholds must be non-negative integers")
 
 
-def evaluate(policy: dict, scanner_results: dict) -> dict:
+def evaluate(policy: dict, scanner_results: dict, *, allow_no_python: bool = False) -> dict:
     validate_policy(policy)
     reasons = []
     counts = Counter({level: 0 for level in SEVERITIES})
     blocked = Counter()
     for scanner in REQUIRED:
         result = scanner_results.get(scanner)
+        if (allow_no_python and scanner == "code_scanner" and isinstance(result, dict)
+                and result.get("status") == "not_applicable" and result.get("findings") == []):
+            continue
         if not isinstance(result, dict) or result.get("status") != "success":
             reasons.append(f"Required scanner failed or missing: {scanner}")
             continue

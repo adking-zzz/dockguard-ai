@@ -72,7 +72,8 @@ class ReportTools:
             if not isinstance(result, dict):
                 raise ValueError("Invalid scanner result")
             status = result.get("status", "missing")
-            if status not in ("success", "error", "missing"):
+            if (status not in ("success", "error", "missing")
+                    and (status != "not_applicable" or scanner != "code_scanner")):
                 raise ValueError("Invalid scanner status")
             findings = result.get("findings", [])
             if not isinstance(findings, list) or len(findings) > 50000:

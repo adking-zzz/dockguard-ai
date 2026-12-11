@@ -1,5 +1,5 @@
 name: DockGuard AI
-description: Apply the DockGuard security policy to Python source, a Dockerfile and a local Docker image.
+description: Apply the DockGuard security policy to a Dockerfile, a local image and applicable Python source.
 
 inputs:
   image:
@@ -8,6 +8,12 @@ inputs:
   source-root:
     description: Path to the root of the checked-out Git repository, relative to the workflow workspace.
     default: '.'
+  source-dir:
+    description: Directory to scan for Git-tracked Python files, relative to source-root.
+    default: '.'
+  source-mode:
+    description: Use 'python' to require tracked Python files or 'auto' to allow projects without them.
+    default: python
   dockerfile:
     description: Dockerfile path relative to the source root.
     default: Dockerfile
@@ -53,6 +59,8 @@ runs:
       env:
         DOCKGUARD_IMAGE: ${{ inputs.image }}
         DOCKGUARD_SOURCE_ROOT: ${{ inputs.source-root }}
+        DOCKGUARD_SOURCE_DIR: ${{ inputs.source-dir }}
+        DOCKGUARD_SOURCE_MODE: ${{ inputs.source-mode }}
         DOCKGUARD_DOCKERFILE: ${{ inputs.dockerfile }}
         DOCKGUARD_POLICY: ${{ inputs.policy }}
         DOCKGUARD_REPORT_DIR: ${{ inputs.report-dir }}
@@ -93,6 +101,7 @@ runs:
         cd -- "$source_root"
         "$scratch/venv/bin/python" -E -s "$GITHUB_ACTION_PATH/main.py" \
           --root "$source_root" --image "$image_id" \
+          --source-dir "$DOCKGUARD_SOURCE_DIR" --source-mode "$DOCKGUARD_SOURCE_MODE" \
           --dockerfile "$DOCKGUARD_DOCKERFILE" \
           --policy "${DOCKGUARD_POLICY:-$GITHUB_ACTION_PATH/policy.yml}" \
           --report "$scratch/security-report.json" \
