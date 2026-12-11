@@ -1,0 +1,30 @@
+name: DockGuard
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+
+      - run: docker build -t my-app:ci .
+
+      - name: Run DockGuard
+        id: dockguard
+        uses: adking-zzz/dockguard-ai@1cbb4589dd5883b8749468dfb2a2e481d1bff72b
+        with:
+          image: my-app:ci
+
+      - name: Save reports
+        if: ${{ !cancelled() && steps.dockguard.outputs.security-report != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dockguard-reports
+          path: |
+            ${{ steps.dockguard.outputs.security-report }}
+            ${{ steps.dockguard.outputs.sarif-report }}
