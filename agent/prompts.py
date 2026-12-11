@@ -16,6 +16,7 @@ recommendations: an array of at most 6 objects, each with finding_ids (array of 
 IDs, e.g. F0001), explanation (Vietnamese text), action (Vietnamese text);
 limitations: a short Vietnamese string.
 Each recommendation must cite at least one finding ID actually returned by a tool.
+If the summary reports any blocking findings, inspect and cite at least one finding marked blocking.
 If no finding details are available, return an empty recommendations array and explain
 what remains unknown in summary/limitations. Do not include links or HTML.
 """
