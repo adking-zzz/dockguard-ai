@@ -86,7 +86,56 @@ Open `http://localhost:5000/` or `http://localhost:5000/health`. The included Fl
 
 ## GitHub Actions
 
-The workflow in `.github/workflows/docker-ci.yml` runs tests, builds the application image, scans its image ID, and uploads the security report. Publication is allowed only after a successful gate on `main`, outside pull-request events.
+### Use DockGuard in another repository
+
+Check out a repository with Git-tracked Python files and build its image in the same job on a Linux runner with Docker. Call the composite action with the local image tag or ID. Replace `COMMIT_SHA` with a DockGuard commit that includes `action.yml`. For a private repository, the caller must have access to the action under GitHub Actions sharing settings.
+
+```yaml
+name: DockGuard security check
+on: [push, pull_request]
+
+permissions:
+  contents: read
+
+jobs:
+  security:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4.4.0
+        with:
+          persist-credentials: false
+      - run: docker build -t my-app:local .
+      - name: DockGuard security gate
+        id: dockguard
+        uses: adking-zzz/dockguard-ai@COMMIT_SHA
+        with:
+          image: my-app:local
+      - name: Upload security report
+        if: ${{ !cancelled() && steps.dockguard.outputs.security-report != '' }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dockguard-security-report
+          path: ${{ steps.dockguard.outputs.security-report }}
+```
+
+| Input | Default | Purpose |
+|---|---|---|
+| `image` | Required | Local image tag or ID |
+| `dockerfile` | `Dockerfile` | Dockerfile path in the caller workspace |
+| `policy` | DockGuard's bundled `policy.yml` | Optional path to a custom policy in the caller workspace |
+| `report-dir` | `reports` | Output directory in the caller workspace |
+| `enable-ai` | `'false'` | Set to `'true'` to request optional Gemini review |
+| `gemini-api-key` | Empty | Set to `${{ secrets.GEMINI_API_KEY }}` on trusted runs |
+| `gemini-model` | Agent default | Optional model override |
+
+The action scans the caller's source and resolves the image tag to a local `image-id` before scanning. The `security-report` and `ai-report` outputs point to the generated files when available. The gate step fails on a policy violation or a scan error. Keep the publication step conditional on gate success and use `image-id` to publish the scanned image.
+
+Enable Gemini only in workflows that run trusted code. The action skips AI review for `pull_request` and `pull_request_target` events. On eligible runs it can write `ai-report.md` for either a PASS or a FAIL result. Gemini errors leave the gate result unchanged.
+
+### DockGuard's demo workflow
+
+The workflow in `.github/workflows/docker-ci.yml` runs tests, builds the application image, invokes the local composite action, and uploads the security report. Publication is allowed only after a successful gate on `main`, outside pull-request events.
 
 Configure the following repository settings under **Settings > Secrets and variables > Actions**:
 
@@ -122,4 +171,4 @@ All three runs passed 61 automated tests. The observed finding count fell by 98.
 
 DockGuard currently supports Git-tracked Python files, a limited set of Dockerfile constructs, and Linux container images. The custom scanners are heuristic checks, not comprehensive security analyzers. AI advice must be reviewed by a developer. The base image and application dependencies are not fully locked by digest and version; scan results may also change as vulnerability databases are updated. PASS is not a security certification.
 
-Protect the main branch and review changes to the workflow and policy before merging. A repository writer who can change those files may alter enforcement. Reusable GitHub Action packaging is planned; this repository currently provides a CLI and an application-specific workflow, not a published reusable Action.
+Protect the main branch and review changes to the workflow and policy before merging. A repository writer who can change those files may alter enforcement.

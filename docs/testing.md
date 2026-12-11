@@ -9,7 +9,7 @@ python -m pip install -r requirements-dockguard.txt
 python -m unittest discover -s tests -v
 ```
 
-The suite contains 61 tests in the current implementation:
+The suite contains 63 tests in the current implementation:
 
 | Test module | Tests | Coverage |
 |---|---:|---|
@@ -18,11 +18,17 @@ The suite contains 61 tests in the current implementation:
 | `test_trivy_scanner.py` | 7 | Normalization, scan targets, malformed output, Docker/Trivy invocation |
 | `test_policy_engine.py` | 10 | PASS, blocked rules, threshold boundaries, missing/error scanners, validation |
 | `test_security_gate.py` | 4 | CLI-level gate orchestration, invalid policy, scan failure |
-| `test_ai_agent.py` | 12 | Tool access, evidence validation, loop limits, report escaping, gate preservation |
+| `test_ai_agent.py` | 14 | Tool access, evidence priority and coverage, validation diagnostics, loop limits, gate preservation |
 | `test_agent_reliability.py` | 10 | Retry budget, HTTP failures, candidate diagnostics, model-specific configuration |
-| Total | 61 | |
+| Total | 63 | |
 
 Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the suite alone does not prove that live external services are working.
+
+## Composite Action integration
+
+The [integration workflow](../.github/workflows/action-integration.yml) checks out DockGuard into a subdirectory and initializes the runner workspace as a separate Git repository. It builds one local image and runs the Action on clean Python source and on tracked source with a synthetic credential. It verifies both outcomes, the exact image ID, the scanner statuses, the report locations and the blocking rule. The fixture's image limits isolate this source-rule regression from changes in the Trivy database. The job does not use registry credentials or publish an image.
+
+This workflow verifies the separate caller and Action paths on a GitHub runner. To validate private-repository distribution, run the README example from an authorized separate GitHub repository using a commit SHA that contains `action.yml`.
 
 ## Local integration check
 

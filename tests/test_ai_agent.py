@@ -87,6 +87,36 @@ class TestAgent(unittest.TestCase):
         with self.assertRaises(AgentError):
             run_agent(t, FakeClient([call("get_scan_summary"), call("list_findings"), final(ids=("F9999",))]))
 
+    def test_validation_reports_safe_diagnostics(self):
+        answer = {"summary": "Review", "recommendations": [], "limitations": "Sampled results"}
+        cases = [
+            ("private-payload", "parsed as JSON"),
+            (json.dumps({**answer, "private-payload": True}), "top-level report schema"),
+            (json.dumps({**answer, "summary": "\ud800"}), "invalid Unicode in summary"),
+            (json.dumps({**answer, "recommendations": [{
+                "finding_ids": ["private-payload"], "explanation": "Review", "action": "Update",
+            }]}), "unobserved evidence in recommendation 1"),
+        ]
+        for text, diagnostic in cases:
+            with self.subTest(diagnostic=diagnostic), self.assertRaisesRegex(AgentError, diagnostic) as caught:
+                validate_answer(text, {"F0001"})
+            self.assertNotIn("private-payload", str(caught.exception))
+
+    def test_prioritizes_blocking_evidence_and_reports_unique_coverage(self):
+        report = fixture()
+        report["reasons"] = ["Image HIGH: 2 exceeds allowed 1"]
+        report["scanners"]["trivy_scanner"]["findings"] = [
+            {"scanner": "trivy_scanner", "rule_id": "IMAGE-002", "severity": "HIGH", "fixed_version": fixed}
+            for fixed in ("", "2.0")
+        ]
+        tools = ReportTools(report)
+        response = tools.call("list_findings", {"limit": 1})
+        self.assertEqual(response["findings"][0]["id"], "F0003")
+        tools.call("list_findings", {"limit": 1})
+        self.assertEqual(tools.get_scan_summary()["blocking_findings"], 2)
+        self.assertIn("Evidence returned by tools: 1 / 3", render_report(tools, "success", "gemini-test"))
+        self.assertIn("Evidence contributing to a policy block: 1 / 2", render_report(tools, "success", "gemini-test"))
+
     def test_reject_decision_override(self):
         text = json.dumps({"summary": "OK", "recommendations": [], "limitations": "None", "decision": "PASS"})
         with self.assertRaises(AgentError):

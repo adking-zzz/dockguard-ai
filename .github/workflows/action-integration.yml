@@ -1,0 +1,112 @@
+name: DockGuard Action integration
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-caller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out DockGuard beside the caller files
+        uses: actions/checkout@v4.4.0
+        with:
+          path: dockguard-source
+          persist-credentials: false
+
+      - name: Create an independent caller repository and build its image
+        run: |
+          git init -q
+          mkdir -p build
+          printf 'print("DockGuard integration fixture")\n' > app.py
+          printf '.git\ndockguard-source\n' > .dockerignore
+          cat > build/Dockerfile <<'EOF'
+          FROM python:3.12-alpine3.24
+          WORKDIR /app
+          COPY app.py .
+          USER 1000
+          CMD ["python", "app.py"]
+          EOF
+          # Exercise caller configuration without depending on changing CVE counts.
+          cat > 'fixture policy.yml' <<'EOF'
+          version: 1
+          block_rules: [CODE-001]
+          image:
+            max_critical: 100000
+            max_high: 100000
+            max_unknown: 100000
+          EOF
+          git add app.py build/Dockerfile 'fixture policy.yml' .dockerignore
+          docker build --file build/Dockerfile --tag dockguard-fixture:local .
+
+      - name: Scan the clean caller
+        id: clean
+        uses: ./dockguard-source
+        with:
+          image: dockguard-fixture:local
+          dockerfile: build/Dockerfile
+          policy: fixture policy.yml
+          report-dir: fixture reports/clean
+
+      - name: Add a synthetic credential to the tracked caller source
+        run: printf '\npassword = "synthetic-integration-fixture"\n' >> app.py
+
+      - name: Scan the caller with a blocking policy finding
+        id: blocked
+        uses: ./dockguard-source
+        continue-on-error: true
+        with:
+          image: dockguard-fixture:local
+          dockerfile: build/Dockerfile
+          policy: fixture policy.yml
+          report-dir: fixture reports/blocked
+
+      - name: Verify the gate outcomes, image IDs, and reports
+        env:
+          CLEAN_OUTCOME: ${{ steps.clean.outcome }}
+          BLOCKED_OUTCOME: ${{ steps.blocked.outcome }}
+          CLEAN_ID: ${{ steps.clean.outputs.image-id }}
+          BLOCKED_ID: ${{ steps.blocked.outputs.image-id }}
+          CLEAN_REPORT: ${{ steps.clean.outputs.security-report }}
+          BLOCKED_REPORT: ${{ steps.blocked.outputs.security-report }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          assert os.environ["CLEAN_OUTCOME"] == "success"
+          assert os.environ["BLOCKED_OUTCOME"] == "failure"
+          image_id = subprocess.check_output([
+              "docker", "image", "inspect", "--format", "{{.Id}}", "dockguard-fixture:local",
+          ], text=True).strip()
+          assert os.environ["CLEAN_ID"] == os.environ["BLOCKED_ID"] == image_id
+          for step, directory, decision in (("CLEAN", "clean", "PASS"), ("BLOCKED", "blocked", "FAIL")):
+              path = Path(os.environ[f"{step}_REPORT"])
+              assert path == Path.cwd() / "fixture reports" / directory / "security-report.json"
+              report = json.loads(path.read_text(encoding="utf-8"))
+              assert report["decision"] == decision and report["image"] == image_id
+              assert set(report["scanners"]) == {"code_scanner", "docker_scanner", "trivy_scanner"}
+              assert all(scanner["status"] == "success" for scanner in report["scanners"].values())
+              if decision == "FAIL":
+                  assert report["reasons"] == ["CODE-001: 1 blocking finding(s)"]
+                  finding, = report["scanners"]["code_scanner"]["findings"]
+                  assert finding["file"] == "app.py" and finding["rule_id"] == "CODE-001"
+                  assert "synthetic-integration-fixture" not in path.read_text(encoding="utf-8")
+          print("Isolated caller passed both Action integration scenarios.")
+          PY
+
+      - name: Upload the integration reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dockguard-action-integration
+          path: fixture reports/*/security-report.json
+          if-no-files-found: warn
+          retention-days: 14
