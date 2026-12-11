@@ -32,6 +32,8 @@ This workflow verifies the separate caller and Action paths on a GitHub runner. 
 
 [Integration run #1](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506991) passed both cases and uploaded both JSON reports. [Docker CI #22](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506753) also passed on the same commit using the default policy.
 
+[Integration run #3](https://github.com/adking-zzz/dockguard-ai/actions/runs/48730618736) passed both cases with the caller repository checked out in a nested directory. The FAIL case recorded `CODE-001` at `app.py:3` in SARIF and retained the exact scanned image ID in JSON.
+
 ## Local integration check
 
 ```sh

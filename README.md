@@ -143,7 +143,7 @@ Enable Gemini only in workflows that run trusted code. The action skips AI revie
 
 The `source-findings.sarif` report points to findings in Python and Dockerfile files within the analyzed checkout. Container package findings, gate reasons and scanner statuses are in `security-report.json`.
 
-If the repository supports code scanning and the job can use `security-events: write`, add this step after DockGuard. For a checkout in a subdirectory, set `checkout_path` to the same checkout path used by `source-root`. See [GitHub's SARIF upload guide](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/integrate-with-existing-tools/upload-sarif-file).
+If the repository supports code scanning, grant the job `security-events: write` alongside `contents: read` before adding this step. Private repositories also need `actions: read`. For a checkout in a subdirectory, set `checkout_path` to the same checkout path used by `source-root`. See [GitHub's SARIF upload guide](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/integrate-with-existing-tools/upload-sarif-file).
 
 ```yaml
 - name: Upload DockGuard findings to code scanning
