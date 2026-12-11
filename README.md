@@ -46,6 +46,16 @@ The diagram shows logical dependencies. In the current CI workflow, publication 
 
 ## Quick start
 
+### Run the published demo with Docker
+
+Start Docker in Linux container mode and run the published image. Docker pulls the public image automatically if it is missing locally.
+
+```sh
+docker run --rm --platform linux/amd64 -p 127.0.0.1:8080:5000 adkingnom/dockguard-demo:ed40ab502fa7eebbe85a717a20bc0a5a4122d4e5
+```
+
+Open [the demo](http://127.0.0.1:8080/) or [the health endpoint](http://127.0.0.1:8080/health). Press `Ctrl+C` to stop the container.
+
 Install Git and Python 3.12. To build the demo image and run the full gate, start Docker Engine or Docker Desktop in Linux container mode. The install, image build, and Trivy database download need network access.
 
 ### 1. Clone and install
