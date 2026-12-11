@@ -63,7 +63,7 @@ The initial model round requires `get_scan_summary`. If findings exist, the loop
 | HTTP response size | 1,000,000 bytes |
 | HTTP request timeout | 45 seconds |
 
-The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `explanation` and `action`. Referenced IDs must have been returned by an actual tool call. The advisory shows how many distinct findings the tools returned, including coverage of findings contributing to a policy block when present. A developer must review the substance of the advice.
+The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `explanation` and `action`. Referenced IDs must have been returned by an actual tool call. When the report contains blocking evidence, the response must cite at least one such finding. The advisory shows how many distinct findings the tools returned, including coverage of findings contributing to a policy block when present. A developer must review the substance of the advice.
 
 Only selected metadata is sent to Gemini: rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
 
@@ -77,7 +77,7 @@ The REST client retries HTTP 502, 503 and 504 at most twice across the entire ag
 | `skipped` | API key not configured | 0 |
 | `error` | API, tool, response-validation or output failure | 2 |
 
-An invalid or missing input report can fail before an AI report is written. When a valid report is available and the model fails, DockGuard writes an advisory error report without modifying the original security report.
+An invalid or missing input report can fail before a review is written. For a valid input with findings, an unavailable Gemini key or failed model response produces a section titled **Gợi ý theo quy tắc từ kết quả quét** in the Markdown report. It selects up to six representative findings directly from scanner output, puts policy blockers first, and groups repeated source rules or affected package versions. Each item cites its finding ID. A fixed version is shown only when reported for that particular finding. The original report, gate decision, AI status and CLI exit codes keep their existing meaning.
 
 GitHub Actions runs AI review on main (whether gate passes or fails) and manual runs of `feature/ai-agent`, excluding pull requests. AI review and its artifact upload use `continue-on-error: true`; inspect the actual `AI status` in logs or the report, not only the job's green status. On main, authorized registry publication precedes AI review.
 

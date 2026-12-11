@@ -12,6 +12,16 @@ from .tools import DECLARATIONS, ReportTools
 
 MAX_ROUNDS = 5
 MAX_CALLS = 8
+MAX_RECOMMENDATIONS = 6
+RULE_ACTIONS = {
+    "CODE-001": "Đọc mật khẩu từ biến môi trường hoặc trình quản lý bí mật.",
+    "CODE-002": "Đọc khóa từ biến môi trường hoặc trình quản lý bí mật.",
+    "CODE-003": "Đọc token từ biến môi trường hoặc trình quản lý bí mật.",
+    "DOCKER-001": "Khai báo USER không phải root ở stage cuối và kiểm tra quyền của ứng dụng.",
+    "DOCKER-002": "Chọn phiên bản base image cụ thể và quét lại sau khi build.",
+    "DOCKER-003": "Giảm quyền của tệp hoặc thư mục xuống mức ứng dụng cần.",
+    "DOCKER-004": "Cấp bí mật qua môi trường chạy hoặc Docker build secrets theo mục đích sử dụng.",
+}
 # Only log known API enum values, never arbitrary model output or raw payloads.
 FINISH_REASONS = frozenset({
     "FINISH_REASON_UNSPECIFIED", "STOP", "MAX_TOKENS", "SAFETY", "RECITATION",
@@ -37,7 +47,7 @@ def candidate_error(response, candidate, turn):
                       f"finishReason={finish}, blockReason={blocked})")
 
 
-def validate_answer(text, observed_ids):
+def validate_answer(text, observed_ids, blocking_ids=frozenset()):
     if not isinstance(text, str):
         raise AgentError("Model output was not text")
     text = text.strip()
@@ -65,8 +75,11 @@ def validate_answer(text, observed_ids):
     for key in ("summary", "limitations"):
         validate_text(answer[key], key)
     items = answer["recommendations"]
-    if not isinstance(items, list) or len(items) > 6:
+    if not isinstance(items, list) or len(items) > MAX_RECOMMENDATIONS:
         raise AgentError("Model output had an invalid recommendations list")
+    if observed_ids and not items:
+        raise AgentError("Model output omitted recommendations despite available evidence")
+    cited_ids = set()
     for index, item in enumerate(items, 1):
         field = f"recommendation {index}"
         if not isinstance(item, dict) or set(item) != {"finding_ids", "explanation", "action"}:
@@ -76,8 +89,11 @@ def validate_answer(text, observed_ids):
             raise AgentError(f"Model output had an invalid finding_ids list in {field}")
         if not all(isinstance(identifier, str) and identifier in observed_ids for identifier in ids):
             raise AgentError(f"Model output cited unobserved evidence in {field}")
+        cited_ids.update(ids)
         for key in ("explanation", "action"):
             validate_text(item[key], f"{field} {key}")
+    if blocking_ids and not cited_ids.intersection(blocking_ids):
+        raise AgentError("Model output omitted evidence contributing to the policy block")
     return answer
 
 
@@ -143,17 +159,54 @@ def run_agent(tools, client):
             raise AgentError("Invalid final response") from None
         if not answer_text.strip():
             raise candidate_error(response, candidate, turn)
-        return validate_answer(answer_text, tools.seen)
+        return validate_answer(answer_text, tools.seen, tools.blocking_ids)
     raise AgentError("Agent exceeded round limit")
 
 
 def escaped(value):
     # Render API output as literal text; do not create links, images or commands.
-    return html.escape(str(value)).replace("\r", " ").replace("\n", " ")
+    text = str(value).encode("utf-8", "backslashreplace").decode("utf-8")
+    return html.escape(text).replace("\r", " ").replace("\n", " ")
 
 
 def literal(value):
     return "<pre>" + escaped(value) + "</pre>"
+
+
+def evidence_text(row, locations):
+    fid = row["id"]
+    fields = [fid, row["rule_id"], row["severity"]]
+    if fid in locations:
+        path, line = locations[fid]
+        fields.append(f"{path}:{line}" if line is not None else path)
+    else:
+        fields.extend(row[k] for k in ("vulnerability_id", "package", "installed_version", "fixed_version"))
+    return " | ".join(fields)
+
+
+def fallback_lines(tools):
+    lines = ["", "### Gợi ý theo quy tắc từ kết quả quét", "",
+             "Các mục dưới đây do DockGuard chọn từ báo cáo quét. Mỗi mục là một bằng chứng đại diện.", ""]
+    groups = set()
+    for row in tools.rows:
+        if row["scanner"] == "trivy_scanner":
+            group = (row["scanner"], row["package"] or row["vulnerability_id"] or row["id"],
+                     row["installed_version"])
+            action = (f"Xác minh phiên bản vá {row['fixed_version']} cho phát hiện này và quét lại image sau khi cập nhật."
+                      if row["fixed_version"] else
+                      "Kiểm tra thông báo của nhà cung cấp gói để xác định phiên bản vá cho phát hiện này.")
+        else:
+            group = (row["scanner"], row["rule_id"])
+            action = RULE_ACTIONS[row["rule_id"]]
+        if group in groups:
+            continue
+        groups.add(group)
+        label = "Góp phần làm gate FAIL" if row["id"] in tools.blocking_ids else "Cần xem xét"
+        lines += [f"#### {len(groups)}. {label}", "", literal(evidence_text(row, tools.local_locations)), "",
+                  literal(action), ""]
+        if len(groups) == MAX_RECOMMENDATIONS:
+            break
+    return lines
 
 
 def render_report(tools, status, model, answer=None, note=None):
@@ -185,18 +238,13 @@ def render_report(tools, status, model, answer=None, note=None):
             lines += [f"#### Recommendation {i}", "", literal(item["explanation"]), "",
                       literal(item["action"]), "", "Evidence:", ""]
             for fid in dict.fromkeys(item["finding_ids"]):
-                row = by_id[fid]
-                evidence = f"{fid} | {row['rule_id']} | {row['severity']}"
-                if fid in tools.local_locations:
-                    path, number = tools.local_locations[fid]
-                    evidence += f" | {path}:{number}"
-                else:
-                    evidence += " | " + " | ".join(row.get(k, "") for k in ("vulnerability_id", "package", "installed_version", "fixed_version"))
-                lines += [literal(evidence)]
+                lines.append(literal(evidence_text(by_id[fid], tools.local_locations)))
             lines.append("")
         lines += ["### Limitations", "", literal(answer["limitations"])]
     else:
         lines += [literal(note or "AI unavailable. Review the deterministic scanner report.")]
+        if status in ("error", "skipped") and tools.rows:
+            lines.extend(fallback_lines(tools))
     lines += ["", "AI cannot override the security gate. Review all recommendations before acting. Evidence coverage is bounded; a finding not inspected by AI is not cleared.", ""]
     return "\n".join(lines)
 

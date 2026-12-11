@@ -94,6 +94,24 @@ class TestAgent(unittest.TestCase):
         with self.assertRaises(AgentError):
             run_agent(t, FakeClient([call("get_scan_summary"), call("list_findings"), final(ids=("F9999",))]))
 
+    def test_rejects_empty_recommendations_after_observing_findings(self):
+        tools = ReportTools(fixture())
+        client = FakeClient([call("get_scan_summary"), call("list_findings"), final(ids=())])
+        with self.assertRaisesRegex(AgentError, "omitted recommendations despite available evidence"):
+            run_agent(tools, client)
+
+    def test_rejects_recommendations_that_skip_the_policy_block(self):
+        report = fixture()
+        report["scanners"]["trivy_scanner"]["findings"] = [
+            {"scanner": "trivy_scanner", "rule_id": "IMAGE-003", "severity": "LOW", "package": "example"},
+        ]
+        tools = ReportTools(report)
+        self.assertEqual([r["blocking"] for r in tools.rows], [True, False])
+        client = FakeClient([call("get_scan_summary"), call("list_findings", {"scanner": "trivy_scanner"}),
+                             final(ids=("F0002",))])
+        with self.assertRaisesRegex(AgentError, "omitted evidence contributing to the policy block"):
+            run_agent(tools, client)
+
     def test_validation_reports_safe_diagnostics(self):
         answer = {"summary": "Review", "recommendations": [], "limitations": "Sampled results"}
         cases = [
@@ -151,6 +169,40 @@ class TestAgent(unittest.TestCase):
         self.assertIn("Security gate: FAIL", report)
         self.assertNotIn("<script>", report)
         self.assertIn("&lt;script&gt;", report)
+        self.assertNotIn("Gợi ý theo quy tắc", report)
+
+    def test_fallback_groups_source_rules_and_packages_without_inventing_fixes(self):
+        report = fixture()
+        report["reasons"].append("Image HIGH: 3 exceeds allowed 1")
+        code_rows = report["scanners"]["code_scanner"]["findings"]
+        code_rows.append({**code_rows[0], "file": "src/other.py"})
+        package = {"scanner": "trivy_scanner", "rule_id": "IMAGE-002", "severity": "HIGH",
+                   "package": "example", "installed_version": "1.0", "vulnerability_id": "TEST-001"}
+        report["scanners"]["trivy_scanner"]["findings"] = [
+            package, {**package, "vulnerability_id": "TEST-002", "fixed_version": "2.0"},
+            {**package, "package": "another", "vulnerability_id": "TEST-003"},
+        ]
+        tools = ReportTools(report)
+        fallback = render_report(tools, "error", "gemini-test")
+        self.assertEqual(fallback.count("Góp phần làm gate FAIL"), 3)
+        self.assertIn("src/app.py:3", fallback)
+        self.assertNotIn("src/other.py", fallback)
+        self.assertNotIn("DEMO-SENSITIVE", fallback)
+        self.assertIn("TEST-002 | example | 1.0 | 2.0", fallback)
+        self.assertNotIn("TEST-001", fallback)
+        self.assertIn("TEST-003 | another | 1.0 |", fallback)
+        self.assertIn("Kiểm tra thông báo của nhà cung cấp", fallback)
+        self.assertIn("Evidence returned by tools: 0 / 5", fallback)
+
+    def test_fallback_limits_the_number_of_distinct_groups(self):
+        report = fixture(clean=True)
+        report["scanners"]["trivy_scanner"]["findings"] = [
+            {"scanner": "trivy_scanner", "rule_id": "IMAGE-003", "severity": "LOW", "package": f"package-{i}"}
+            for i in range(8)
+        ]
+        fallback = render_report(ReportTools(report), "skipped", "gemini-test")
+        self.assertEqual(fallback.count("Cần xem xét"), 6)
+        self.assertNotIn("package-6", fallback)
 
     def test_no_key_preserves_gate_report(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -162,8 +214,10 @@ class TestAgent(unittest.TestCase):
                     patch("sys.argv", ["agent", "--report", str(source), "--output", str(output)]), redirect_stdout(StringIO()):
                 self.assertEqual(main(), 0)
             self.assertEqual(source.read_text(), original)
-            self.assertIn("AI status: **skipped**", output.read_text())
-            self.assertIn("Security gate: FAIL", output.read_text())
+            advisory = output.read_text(encoding="utf-8")
+            self.assertIn("AI status: **skipped**", advisory)
+            self.assertIn("Security gate: FAIL", advisory)
+            self.assertIn("Gợi ý theo quy tắc", advisory)
 
     def test_api_failure_preserves_gate_report(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -176,6 +230,8 @@ class TestAgent(unittest.TestCase):
                     patch.object(GeminiClient, "generate", side_effect=AgentError("Gemini API HTTP 429")), redirect_stdout(StringIO()):
                 self.assertEqual(main(), 2)
             self.assertEqual(source.read_text(), original)
-            self.assertIn("AI status: **error**", output.read_text())
-            self.assertIn("Security gate: FAIL", output.read_text())
-            self.assertNotIn("dummy-for-test", output.read_text())
+            advisory = output.read_text(encoding="utf-8")
+            self.assertIn("AI status: **error**", advisory)
+            self.assertIn("Security gate: FAIL", advisory)
+            self.assertNotIn("dummy-for-test", advisory)
+            self.assertIn("src/app.py:3", advisory)

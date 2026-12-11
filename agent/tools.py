@@ -18,7 +18,7 @@ RULE_TEXT = {
 
 DECLARATIONS = [
     {"name": "get_scan_summary", "description": "Get the authoritative gate decision, scanner statuses, counts and blocking reasons."},
-    {"name": "list_findings", "description": "Read a bounded page of actual findings, ordered by severity. Use scanner and severity filters. Finding IDs can be cited in recommendations.",
+    {"name": "list_findings", "description": "Read a bounded page of actual findings, with policy blockers first. Use scanner and severity filters. Finding IDs can be cited in recommendations.",
      "parameters": {"type": "OBJECT", "properties": {
          "scanner": {"type": "STRING", "enum": ["all", *SCANNERS]},
          "severity": {"type": "STRING", "enum": ["all", *LEVELS]},
@@ -98,7 +98,9 @@ class ReportTools:
                     # Local rendering only; this mapping is never sent to Gemini.
                     path = f.get("file")
                     self.local_locations[fid] = (path if isinstance(path, str) else "", row["line"])
-                if f["rule_id"] in blocking_rules or (scanner == "trivy_scanner" and f["severity"] in blocking_levels):
+                row["blocking"] = (f["rule_id"] in blocking_rules
+                                   or (scanner == "trivy_scanner" and f["severity"] in blocking_levels))
+                if row["blocking"]:
                     self.blocking_ids.add(fid)
                 self.rows.append(row)
         self.rows.sort(key=lambda r: (r["id"] not in self.blocking_ids,
