@@ -45,7 +45,9 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: dockguard-security-report
-          path: ${{ steps.gate.outputs.security-report }}
+          path: |
+            ${{ steps.gate.outputs.security-report }}
+            ${{ steps.gate.outputs.sarif-report }}
           if-no-files-found: warn
           retention-days: 14
 

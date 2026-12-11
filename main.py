@@ -8,6 +8,7 @@ from pathlib import Path
 import yaml
 
 from policy_engine import evaluate, load_policy
+from sarif_report import write_sarif
 from scanners import code_scanner, docker_scanner, trivy_scanner
 
 
@@ -78,10 +79,15 @@ def main() -> int:
     parser.add_argument("--dockerfile", type=Path, default=Path("Dockerfile"))
     parser.add_argument("--policy", type=Path, default=Path("policy.yml"))
     parser.add_argument("--report", type=Path, default=Path("reports/security-report.json"))
+    parser.add_argument("--sarif-report", type=Path, help="Optional SARIF output for source and Dockerfile findings")
     args = parser.parse_args()
+    if args.sarif_report is not None and args.sarif_report.resolve() == args.report.resolve():
+        parser.error("--sarif-report and --report must use different paths")
     report = run_gate(args.root, args.dockerfile, args.image, args.policy)
     args.report.parent.mkdir(parents=True, exist_ok=True)
     args.report.write_text(json.dumps(report, indent=2, ensure_ascii=True) + "\n", encoding="utf-8")
+    if args.sarif_report is not None:
+        write_sarif(report, args.root, args.sarif_report)
     summary = summary_text(report)
     print(summary)
     if os.environ.get("GITHUB_STEP_SUMMARY"):

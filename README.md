@@ -57,6 +57,7 @@ The gate writes `reports/security-report.json`. Exit code `0` indicates PASS; ex
 | `--dockerfile` | `Dockerfile` | Dockerfile path |
 | `--policy` | `policy.yml` | Policy path |
 | `--report` | `reports/security-report.json` | Output JSON path |
+| `--sarif-report` | Disabled | Optional SARIF output path for Python and Dockerfile findings |
 
 Relative Dockerfile, policy and report paths are resolved from the current working directory, not from `--root`.
 
@@ -116,26 +117,46 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: dockguard-security-report
-          path: ${{ steps.dockguard.outputs.security-report }}
+          path: |
+            ${{ steps.dockguard.outputs.security-report }}
+            ${{ steps.dockguard.outputs.sarif-report }}
 ```
 
 | Input | Default | Purpose |
 |---|---|---|
 | `image` | Required | Local image tag or ID |
-| `dockerfile` | `Dockerfile` | Dockerfile path in the caller workspace |
-| `policy` | DockGuard's bundled `policy.yml` | Optional path to a custom policy in the caller workspace |
+| `source-root` | `.` | Git repository checkout directory relative to the workflow workspace |
+| `dockerfile` | `Dockerfile` | Dockerfile path relative to `source-root` |
+| `policy` | DockGuard's bundled `policy.yml` | Optional custom policy path relative to `source-root` |
 | `report-dir` | `reports` | Output directory in the caller workspace |
 | `enable-ai` | `'false'` | Set to `'true'` to request optional Gemini review |
 | `gemini-api-key` | Empty | Set to `${{ secrets.GEMINI_API_KEY }}` on trusted runs |
 | `gemini-model` | Agent default | Optional model override |
 
-The action scans the caller's source and resolves the image tag to a local `image-id` before scanning. The `security-report` and `ai-report` outputs point to the generated files when available. The gate step fails on a policy violation or a scan error. Keep the publication step conditional on gate success and use `image-id` to publish the scanned image.
+The action scans the caller's source and resolves the image tag to a local `image-id` before scanning. The `security-report`, `sarif-report` and `ai-report` outputs point to the generated files when available. The gate step fails on a policy violation or a scan error. Keep the publication step conditional on gate success and use `image-id` to publish the scanned image.
+
+When `actions/checkout` uses `path: app-src`, build from `app-src` and pass `source-root: app-src` to DockGuard. The scan still covers the Git repository root. The `report-dir` is relative to the workflow workspace.
 
 Enable Gemini only in workflows that run trusted code. The action skips AI review for `pull_request` and `pull_request_target` events. On eligible runs it can write `ai-report.md` for either a PASS or a FAIL result. Gemini errors leave the gate result unchanged.
 
+### Send source findings to GitHub Code Scanning
+
+The `source-findings.sarif` report points to findings in Python and Dockerfile files within the analyzed checkout. Container package findings, gate reasons and scanner statuses are in `security-report.json`.
+
+If the repository supports code scanning and the job can use `security-events: write`, add this step after DockGuard. For a checkout in a subdirectory, set `checkout_path` to the same checkout path used by `source-root`. See [GitHub's SARIF upload guide](https://docs.github.com/en/code-security/how-tos/find-and-fix-code-vulnerabilities/integrate-with-existing-tools/upload-sarif-file).
+
+```yaml
+- name: Upload DockGuard findings to code scanning
+  if: ${{ !cancelled() && steps.dockguard.outputs.sarif-report != '' }}
+  uses: github/codeql-action/upload-sarif@v4
+  with:
+    sarif_file: ${{ steps.dockguard.outputs.sarif-report }}
+    category: dockguard-source
+```
+
 ### DockGuard's demo workflow
 
-The workflow in `.github/workflows/docker-ci.yml` runs tests, builds the application image, invokes the local composite action, and uploads the security report. Publication is allowed only after a successful gate on `main`, outside pull-request events.
+The workflow in `.github/workflows/docker-ci.yml` runs tests, builds the application image, invokes the local composite action, and uploads JSON and SARIF. Publication is allowed only after a successful gate on `main`, outside pull-request events.
 
 Configure the following repository settings under **Settings > Secrets and variables > Actions**:
 

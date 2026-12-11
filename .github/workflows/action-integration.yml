@@ -21,10 +21,12 @@ jobs:
 
       - name: Create an independent caller repository and build its image
         run: |
+          mkdir 'caller project'
+          cd 'caller project'
           git init -q
           mkdir -p build
           printf 'print("DockGuard integration fixture")\n' > app.py
-          printf '.git\ndockguard-source\n' > .dockerignore
+          printf '.git\n' > .dockerignore
           cat > build/Dockerfile <<'EOF'
           FROM python:3.12-alpine3.24
           WORKDIR /app
@@ -49,12 +51,13 @@ jobs:
         uses: ./dockguard-source
         with:
           image: dockguard-fixture:local
+          source-root: caller project
           dockerfile: build/Dockerfile
           policy: fixture policy.yml
           report-dir: fixture reports/clean
 
       - name: Add a synthetic credential to the tracked caller source
-        run: printf '\npassword = "synthetic-integration-fixture"\n' >> app.py
+        run: printf '\npassword = "synthetic-integration-fixture"\n' >> 'caller project/app.py'
 
       - name: Scan the caller with a blocking policy finding
         id: blocked
@@ -62,6 +65,7 @@ jobs:
         continue-on-error: true
         with:
           image: dockguard-fixture:local
+          source-root: caller project
           dockerfile: build/Dockerfile
           policy: fixture policy.yml
           report-dir: fixture reports/blocked
@@ -74,6 +78,8 @@ jobs:
           BLOCKED_ID: ${{ steps.blocked.outputs.image-id }}
           CLEAN_REPORT: ${{ steps.clean.outputs.security-report }}
           BLOCKED_REPORT: ${{ steps.blocked.outputs.security-report }}
+          CLEAN_SARIF: ${{ steps.clean.outputs.sarif-report }}
+          BLOCKED_SARIF: ${{ steps.blocked.outputs.sarif-report }}
         run: |
           python - <<'PY'
           import json
@@ -94,11 +100,24 @@ jobs:
               assert report["decision"] == decision and report["image"] == image_id
               assert set(report["scanners"]) == {"code_scanner", "docker_scanner", "trivy_scanner"}
               assert all(scanner["status"] == "success" for scanner in report["scanners"].values())
+              sarif_path = Path(os.environ[f"{step}_SARIF"])
+              assert sarif_path == path.with_name("source-findings.sarif")
+              sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+              run, = sarif["runs"]
+              assert sarif["version"] == "2.1.0" and run["invocations"] == [{"executionSuccessful": True}]
               if decision == "FAIL":
                   assert report["reasons"] == ["CODE-001: 1 blocking finding(s)"]
                   finding, = report["scanners"]["code_scanner"]["findings"]
                   assert finding["file"] == "app.py" and finding["rule_id"] == "CODE-001"
                   assert "synthetic-integration-fixture" not in path.read_text(encoding="utf-8")
+                  result, = run["results"]
+                  assert result["ruleId"] == "CODE-001"
+                  assert result["locations"] == [{"physicalLocation": {
+                      "artifactLocation": {"uri": "app.py"}, "region": {"startLine": 3},
+                  }}]
+                  assert "synthetic-integration-fixture" not in sarif_path.read_text(encoding="utf-8")
+              else:
+                  assert run["results"] == []
           print("Isolated caller passed both Action integration scenarios.")
           PY
 
@@ -107,6 +126,8 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           name: dockguard-action-integration
-          path: fixture reports/*/security-report.json
+          path: |
+            fixture reports/*/security-report.json
+            fixture reports/*/source-findings.sarif
           if-no-files-found: warn
           retention-days: 14

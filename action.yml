@@ -5,11 +5,14 @@ inputs:
   image:
     description: Local Docker image tag or ID built in an earlier step.
     required: true
+  source-root:
+    description: Path to the root of the checked-out Git repository, relative to the workflow workspace.
+    default: '.'
   dockerfile:
-    description: Dockerfile path relative to the caller's workspace.
+    description: Dockerfile path relative to the source root.
     default: Dockerfile
   policy:
-    description: Policy path relative to the caller's workspace. Empty uses the bundled policy.
+    description: Policy path relative to the source root. Empty uses the bundled policy.
     default: ''
   report-dir:
     description: Report directory relative to the caller's workspace.
@@ -29,6 +32,9 @@ outputs:
   security-report:
     description: Absolute path to the generated JSON security report, when available.
     value: ${{ steps.gate.outputs.security-report }}
+  sarif-report:
+    description: Absolute path to the SARIF source findings report, when available.
+    value: ${{ steps.gate.outputs.sarif-report }}
   ai-report:
     description: Absolute path to the generated Markdown advisory, when available.
     value: ${{ steps.ai.outputs.ai-report }}
@@ -46,6 +52,7 @@ runs:
       working-directory: ${{ github.workspace }}
       env:
         DOCKGUARD_IMAGE: ${{ inputs.image }}
+        DOCKGUARD_SOURCE_ROOT: ${{ inputs.source-root }}
         DOCKGUARD_DOCKERFILE: ${{ inputs.dockerfile }}
         DOCKGUARD_POLICY: ${{ inputs.policy }}
         DOCKGUARD_REPORT_DIR: ${{ inputs.report-dir }}
@@ -53,6 +60,17 @@ runs:
         if [[ -z "$DOCKGUARD_IMAGE" || -z "$DOCKGUARD_REPORT_DIR" ||
               "$DOCKGUARD_REPORT_DIR" == *$'\n'* || "$DOCKGUARD_REPORT_DIR" == *$'\r'* ]]; then
           echo '::error::DockGuard requires an image and a single-line report directory.'
+          exit 1
+        fi
+
+        if [[ -z "$DOCKGUARD_SOURCE_ROOT" || "$DOCKGUARD_SOURCE_ROOT" == /* ]]; then
+          echo '::error::DockGuard source-root must be relative to the workflow workspace.'
+          exit 1
+        fi
+        workspace=$(pwd -P)
+        source_root=$(realpath -e -- "$workspace/$DOCKGUARD_SOURCE_ROOT")
+        if [[ "$source_root" != "$workspace" && "$source_root" != "$workspace/"* ]]; then
+          echo '::error::DockGuard source-root must resolve inside the workflow workspace.'
           exit 1
         fi
 
@@ -72,11 +90,13 @@ runs:
         mkdir -p -- "$report_dir"
         security_report="$report_dir/security-report.json"
         gate_status=0
+        cd -- "$source_root"
         "$scratch/venv/bin/python" -E -s "$GITHUB_ACTION_PATH/main.py" \
-          --root "$GITHUB_WORKSPACE" --image "$image_id" \
+          --root "$source_root" --image "$image_id" \
           --dockerfile "$DOCKGUARD_DOCKERFILE" \
           --policy "${DOCKGUARD_POLICY:-$GITHUB_ACTION_PATH/policy.yml}" \
-          --report "$scratch/security-report.json" || gate_status=$?
+          --report "$scratch/security-report.json" \
+          --sarif-report "$scratch/source-findings.sarif" || gate_status=$?
 
         if [[ ! -f "$scratch/security-report.json" ]]; then
           echo '::error::DockGuard did not produce a security report.'
@@ -84,6 +104,11 @@ runs:
         fi
         mv -T -- "$scratch/security-report.json" "$security_report"
         printf 'image-id=%s\nsecurity-report=%s\n' "$image_id" "$security_report" >> "$GITHUB_OUTPUT"
+        if [[ -f "$scratch/source-findings.sarif" ]]; then
+          sarif_report="$report_dir/source-findings.sarif"
+          mv -T -- "$scratch/source-findings.sarif" "$sarif_report"
+          printf 'sarif-report=%s\n' "$sarif_report" >> "$GITHUB_OUTPUT"
+        fi
         exit "$gate_status"
 
     - name: Run optional Gemini review
