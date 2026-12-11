@@ -36,17 +36,18 @@ jobs:
 
       - name: DockGuard security gate
         id: gate
-        run: |
-          image_id=$(docker image inspect --format '{{.Id}}' "dockguard-demo:$GITHUB_SHA")
-          echo "image_id=$image_id" >> "$GITHUB_OUTPUT"
-          python main.py --image "$image_id" --report reports/security-report.json
+        uses: ./
+        with:
+          image: dockguard-demo:${{ github.sha }}
 
       - name: Upload security report
-        if: ${{ always() && steps.gate.outcome != 'skipped' }}
+        if: ${{ !cancelled() && steps.gate.outputs.security-report != '' }}
         uses: actions/upload-artifact@v7.0.2
         with:
           name: dockguard-security-report
-          path: reports/security-report.json
+          path: |
+            ${{ steps.gate.outputs.security-report }}
+            ${{ steps.gate.outputs.sarif-report }}
           if-no-files-found: warn
           retention-days: 14
 
@@ -62,7 +63,7 @@ jobs:
         if: ${{ success() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
-          SCANNED_IMAGE_ID: ${{ steps.gate.outputs.image_id }}
+          SCANNED_IMAGE_ID: ${{ steps.gate.outputs.image-id }}
         run: |
           test -n "$SCANNED_IMAGE_ID"
           docker tag "$SCANNED_IMAGE_ID" "$DOCKERHUB_USERNAME/dockguard-demo:$GITHUB_SHA"
@@ -70,13 +71,14 @@ jobs:
 
       - name: AI security analysis
         id: ai_review
-        if: ${{ !cancelled() && (steps.gate.outcome == 'success' || steps.gate.outcome == 'failure') && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/ai-agent')) }}
+        if: ${{ !cancelled() && steps.gate.outputs.security-report != '' && github.event_name != 'pull_request' && (github.ref == 'refs/heads/main' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/feature/ai-agent')) }}
         continue-on-error: true
         timeout-minutes: 6
         env:
+          DOCKGUARD_SECURITY_REPORT: ${{ steps.gate.outputs.security-report }}
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
           GEMINI_MODEL: ${{ vars.GEMINI_MODEL }}
-        run: python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
+        run: python -m agent.ai_agent --report "$DOCKGUARD_SECURITY_REPORT" --output reports/ai-report.md
 
       - name: Upload AI report
         if: ${{ !cancelled() && (steps.ai_review.outcome == 'success' || steps.ai_review.outcome == 'failure') }}

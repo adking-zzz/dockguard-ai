@@ -62,7 +62,7 @@ Trivy runs in a container pinned by manifest digest in `scanners/trivy_scanner.p
 | `image` | string | Input local image reference (omitted when policy loading fails) |
 | `scanners` | object | Named scanner results |
 
-Each scanner result contains `status` (`success` or `error`), `findings` (array), and an optional error `message`. Invalid policy reports can contain an empty scanner map.
+Each scanner result contains `status`, `findings` (array), and an optional `message`. In `auto` source mode, the Python scanner can return `not_applicable` with an empty findings array when the selected directory has no Git-tracked Python files. Dockerfile and Trivy still require `success`. Invalid policy reports can contain an empty scanner map.
 
 Example normalized finding (illustrative, not an actual scan result):
 
@@ -81,7 +81,7 @@ Image findings additionally include `vulnerability_id`, `package`, `installed_ve
 
 ## Trust boundaries and failure handling
 
-- The Git index defines Python file scope; untracked files are outside that scope. File contents are read from the working tree. Unsupported symbolic links and certain parsing failures are rejected.
+- The Git index and the optional source directory define Python file scope. File contents are read from the working tree. Result locations are relative to the Git repository root. Unsupported symbolic links and certain parsing failures are rejected.
 - The gate validates required scanner statuses, supported rules, severity values and policy structure. Missing or invalid required data blocks release.
 - Scanner success indicates successful execution, not absence of findings.
 - The AI agent receives a restricted view of the report, not the raw source files. It has no shell, file-editing or publication tool. Its output is separate from the gate report.

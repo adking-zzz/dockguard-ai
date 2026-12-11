@@ -1,0 +1,144 @@
+name: DockGuard AI
+description: Apply the DockGuard security policy to a Dockerfile, a local image and applicable Python source.
+
+inputs:
+  image:
+    description: Local Docker image tag or ID built in an earlier step.
+    required: true
+  source-root:
+    description: Path to the root of the checked-out Git repository, relative to the workflow workspace.
+    default: '.'
+  source-dir:
+    description: Directory to scan for Git-tracked Python files, relative to source-root.
+    default: '.'
+  source-mode:
+    description: Use 'python' to require tracked Python files or 'auto' to allow projects without them.
+    default: python
+  dockerfile:
+    description: Dockerfile path relative to the source root.
+    default: Dockerfile
+  policy:
+    description: Policy path relative to the source root. Empty uses the bundled policy.
+    default: ''
+  report-dir:
+    description: Report directory relative to the caller's workspace.
+    default: reports
+  enable-ai:
+    description: Run optional Gemini analysis on trusted events when set to 'true'.
+    default: 'false'
+  gemini-api-key:
+    description: Gemini API key, supplied as a secret when AI review is enabled.
+  gemini-model:
+    description: Optional override for the Gemini model.
+
+outputs:
+  image-id:
+    description: Immutable local image ID passed to the scanner.
+    value: ${{ steps.gate.outputs.image-id }}
+  security-report:
+    description: Absolute path to the generated JSON security report, when available.
+    value: ${{ steps.gate.outputs.security-report }}
+  sarif-report:
+    description: Absolute path to the SARIF source findings report, when available.
+    value: ${{ steps.gate.outputs.sarif-report }}
+  ai-report:
+    description: Absolute path to the generated Markdown advisory, when available.
+    value: ${{ steps.ai.outputs.ai-report }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7.1.0
+      with:
+        python-version: '3.12'
+
+    - name: Run DockGuard security gate
+      id: gate
+      shell: bash
+      working-directory: ${{ github.workspace }}
+      env:
+        DOCKGUARD_IMAGE: ${{ inputs.image }}
+        DOCKGUARD_SOURCE_ROOT: ${{ inputs.source-root }}
+        DOCKGUARD_SOURCE_DIR: ${{ inputs.source-dir }}
+        DOCKGUARD_SOURCE_MODE: ${{ inputs.source-mode }}
+        DOCKGUARD_DOCKERFILE: ${{ inputs.dockerfile }}
+        DOCKGUARD_POLICY: ${{ inputs.policy }}
+        DOCKGUARD_REPORT_DIR: ${{ inputs.report-dir }}
+      run: |
+        if [[ -z "$DOCKGUARD_IMAGE" || -z "$DOCKGUARD_REPORT_DIR" ||
+              "$DOCKGUARD_REPORT_DIR" == *$'\n'* || "$DOCKGUARD_REPORT_DIR" == *$'\r'* ]]; then
+          echo '::error::DockGuard requires an image and a single-line report directory.'
+          exit 1
+        fi
+
+        if [[ -z "$DOCKGUARD_SOURCE_ROOT" || "$DOCKGUARD_SOURCE_ROOT" == /* ]]; then
+          echo '::error::DockGuard source-root must be relative to the workflow workspace.'
+          exit 1
+        fi
+        workspace=$(pwd -P)
+        source_root=$(realpath -e -- "$workspace/$DOCKGUARD_SOURCE_ROOT")
+        if [[ "$source_root" != "$workspace" && "$source_root" != "$workspace/"* ]]; then
+          echo '::error::DockGuard source-root must resolve inside the workflow workspace.'
+          exit 1
+        fi
+
+        image_id=$(docker image inspect --format '{{.Id}}' -- "$DOCKGUARD_IMAGE")
+        if [[ ! "$image_id" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+          echo '::error::DockGuard could not resolve one local image ID.'
+          exit 1
+        fi
+
+        scratch=$(mktemp -d "$RUNNER_TEMP/dockguard.XXXXXX")
+        trap 'rm -rf -- "$scratch"' EXIT
+        python -I -m venv "$scratch/venv"
+        "$scratch/venv/bin/python" -I -m pip install -r "$GITHUB_ACTION_PATH/requirements-dockguard.txt"
+
+        report_dir="$DOCKGUARD_REPORT_DIR"
+        [[ "$report_dir" == /* ]] || report_dir="$GITHUB_WORKSPACE/$report_dir"
+        mkdir -p -- "$report_dir"
+        security_report="$report_dir/security-report.json"
+        gate_status=0
+        cd -- "$source_root"
+        "$scratch/venv/bin/python" -E -s "$GITHUB_ACTION_PATH/main.py" \
+          --root "$source_root" --image "$image_id" \
+          --source-dir "$DOCKGUARD_SOURCE_DIR" --source-mode "$DOCKGUARD_SOURCE_MODE" \
+          --dockerfile "$DOCKGUARD_DOCKERFILE" \
+          --policy "${DOCKGUARD_POLICY:-$GITHUB_ACTION_PATH/policy.yml}" \
+          --report "$scratch/security-report.json" \
+          --sarif-report "$scratch/source-findings.sarif" || gate_status=$?
+
+        if [[ ! -f "$scratch/security-report.json" ]]; then
+          echo '::error::DockGuard did not produce a security report.'
+          exit 1
+        fi
+        mv -T -- "$scratch/security-report.json" "$security_report"
+        printf 'image-id=%s\nsecurity-report=%s\n' "$image_id" "$security_report" >> "$GITHUB_OUTPUT"
+        if [[ -f "$scratch/source-findings.sarif" ]]; then
+          sarif_report="$report_dir/source-findings.sarif"
+          mv -T -- "$scratch/source-findings.sarif" "$sarif_report"
+          printf 'sarif-report=%s\n' "$sarif_report" >> "$GITHUB_OUTPUT"
+        fi
+        exit "$gate_status"
+
+    - name: Run optional Gemini review
+      id: ai
+      if: >-
+        ${{ !cancelled() && inputs.enable-ai == 'true' && steps.gate.outputs.security-report != ''
+            && github.event_name != 'pull_request' && github.event_name != 'pull_request_target' }}
+      shell: bash
+      working-directory: ${{ github.action_path }}
+      env:
+        DOCKGUARD_SECURITY_REPORT: ${{ steps.gate.outputs.security-report }}
+        GEMINI_API_KEY: ${{ inputs.gemini-api-key }}
+        GEMINI_MODEL: ${{ inputs.gemini-model }}
+      run: |
+        scratch=$(mktemp -d "$RUNNER_TEMP/dockguard-ai.XXXXXX") || exit 0
+        trap 'rm -rf -- "$scratch"' EXIT
+        if ! timeout 6m python -E -s -m agent.ai_agent \
+            --report "$DOCKGUARD_SECURITY_REPORT" --output "$scratch/ai-report.md"; then
+          echo '::warning::DockGuard AI review encountered an error.'
+        fi
+        ai_report="${DOCKGUARD_SECURITY_REPORT%/*}/ai-report.md"
+        if [[ -f "$scratch/ai-report.md" ]] && mv -T -- "$scratch/ai-report.md" "$ai_report"; then
+          printf 'ai-report=%s\n' "$ai_report" >> "$GITHUB_OUTPUT" || true
+        fi

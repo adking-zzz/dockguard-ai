@@ -49,7 +49,7 @@ The initial model round requires `get_scan_summary`. If findings exist, the loop
 | `get_scan_summary` | None | Gate decision, reasons, scanner statuses, counts |
 | `list_findings` | `scanner`, `severity`, `offset`, `limit` | Matching evidence IDs and selected metadata, with pagination |
 
-`list_findings` defaults to eight results and accepts one to twelve results per call. The order prioritizes code/Dockerfile findings and then severity within the relevant groups. The agent only executes allowlisted tool names and supported arguments.
+`list_findings` defaults to eight results and accepts one to twelve results per call. It puts findings associated with a blocking rule or an exceeded image threshold first. Within each group it prioritizes code/Dockerfile findings and severity, then favors package findings with a reported fixed version at the same severity. The agent only executes allowlisted tool names and supported arguments.
 
 ## Boundaries and validation
 
@@ -63,7 +63,7 @@ The initial model round requires `get_scan_summary`. If findings exist, the loop
 | HTTP response size | 1,000,000 bytes |
 | HTTP request timeout | 45 seconds |
 
-The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `explanation` and `action`. Referenced IDs must have been returned by an actual tool call. Valid evidence IDs do not establish the semantic correctness of the advice; a developer must review it.
+The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `explanation` and `action`. Referenced IDs must have been returned by an actual tool call. The advisory shows how many distinct findings the tools returned, including coverage of findings contributing to a policy block when present. A developer must review the substance of the advice.
 
 Only selected metadata is sent to Gemini: rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
 
@@ -83,6 +83,6 @@ GitHub Actions runs AI review on main (whether gate passes or fails) and manual 
 
 ## Known limitations
 
-Bounded tool access can leave findings uninspected in large reports. The model may return malformed JSON or unsupported evidence references. Such responses are rejected, as observed in [workflow #19](https://github.com/adking-zzz/dockguard-ai/actions/runs/47984683441). The exact invalid field was not logged, so the precise cause is undetermined. The successful real API runs [#15](https://github.com/adking-zzz/dockguard-ai/actions/runs/47973132825) and [#17](https://github.com/adking-zzz/dockguard-ai/actions/runs/47979684512) demonstrate integration but do not guarantee future availability.
+Bounded tool access can leave findings uninspected in large reports. The model may return malformed JSON or unsupported evidence references. The validator now reports which validation check failed while keeping raw model output out of the diagnostic. The available log for [workflow #19](https://github.com/adking-zzz/dockguard-ai/actions/runs/47984683441) predates these messages, so its exact cause remains unknown. Workflows [#15](https://github.com/adking-zzz/dockguard-ai/actions/runs/47973132825) and [#17](https://github.com/adking-zzz/dockguard-ai/actions/runs/47979684512) recorded successful Gemini responses.
 
 See [Testing](testing.md) for verification and [Architecture](architecture.md) for the overall trust boundary.

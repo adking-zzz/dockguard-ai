@@ -9,7 +9,7 @@ python -m pip install -r requirements-dockguard.txt
 python -m unittest discover -s tests -v
 ```
 
-The suite contains 61 tests in the current implementation:
+The suite contains 70 tests in the current implementation:
 
 | Test module | Tests | Coverage |
 |---|---:|---|
@@ -17,12 +17,22 @@ The suite contains 61 tests in the current implementation:
 | `test_docker_scanner.py` | 11 | Rule detection, multi-stage and multi-line parsing, variable references |
 | `test_trivy_scanner.py` | 7 | Normalization, scan targets, malformed output, Docker/Trivy invocation |
 | `test_policy_engine.py` | 10 | PASS, blocked rules, threshold boundaries, missing/error scanners, validation |
-| `test_security_gate.py` | 4 | CLI-level gate orchestration, invalid policy, scan failure |
-| `test_ai_agent.py` | 12 | Tool access, evidence validation, loop limits, report escaping, gate preservation |
+| `test_security_gate.py` | 10 | Gate orchestration, scan errors, SARIF, directory scope, optional Python and enforced image policy |
+| `test_ai_agent.py` | 15 | Tool access, evidence coverage, validation diagnostics, and reports without a Python scan |
 | `test_agent_reliability.py` | 10 | Retry budget, HTTP failures, candidate diagnostics, model-specific configuration |
-| Total | 61 | |
+| Total | 70 | |
 
 Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the suite alone does not prove that live external services are working.
+
+## Composite Action integration
+
+The [integration workflow](../.github/workflows/action-integration.yml) builds images for two independent Git repositories. The Python monorepo fixture verifies that `source-dir` selects one service, returns FAIL for a synthetic credential inside that service, and keeps the repository-relative file and line in SARIF. The Node.js fixture verifies that `auto` allows a source scope without Python while still running Dockerfile and Trivy. Fixture policies isolate these regressions from changes in the Trivy database. The job runs locally built images through the gate without registry credentials.
+
+This workflow verifies the separate caller and Action paths on a GitHub runner. To validate private-repository distribution, run the README example from an authorized separate GitHub repository using a commit SHA that contains `action.yml`.
+
+[Integration run #1](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506991) passed both cases and uploaded both JSON reports. [Docker CI #22](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506753) also passed on the same commit using the default policy.
+
+[Integration run #3](https://github.com/adking-zzz/dockguard-ai/actions/runs/48730618736) passed both cases with the caller repository checked out in a nested directory. The FAIL case recorded `CODE-001` at `app.py:3` in SARIF and retained the exact scanned image ID in JSON.
 
 ## Local integration check
 

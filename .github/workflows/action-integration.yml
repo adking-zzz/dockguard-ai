@@ -1,0 +1,188 @@
+name: DockGuard Action integration
+
+on:
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  isolated-caller:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Check out DockGuard beside the caller files
+        uses: actions/checkout@v4.4.0
+        with:
+          path: dockguard-source
+          persist-credentials: false
+
+      - name: Create a Python monorepo fixture and build one service
+        run: |
+          mkdir 'caller project'
+          cd 'caller project'
+          git init -q
+          mkdir -p build services/api/config services/other
+          printf 'from config.settings import PORT\nprint(PORT)\n' > services/api/server.py
+          printf 'PORT = 8080\n' > services/api/config/settings.py
+          printf 'password = "synthetic-sibling-fixture"\n' > services/other/settings.py
+          printf '.git\n' > .dockerignore
+          cat > build/Dockerfile <<'EOF'
+          FROM python:3.12-alpine3.24
+          WORKDIR /app
+          COPY services/api/ .
+          USER 1000
+          CMD ["python", "server.py"]
+          EOF
+          # Exercise caller configuration without depending on changing CVE counts.
+          cat > 'fixture policy.yml' <<'EOF'
+          version: 1
+          block_rules: [CODE-001]
+          image:
+            max_critical: 100000
+            max_high: 100000
+            max_unknown: 100000
+          EOF
+          git add services build/Dockerfile 'fixture policy.yml' .dockerignore
+          docker build --file build/Dockerfile --tag dockguard-fixture:local .
+
+      - name: Scan the clean caller
+        id: clean
+        uses: ./dockguard-source
+        with:
+          image: dockguard-fixture:local
+          source-root: caller project
+          source-dir: services/api
+          dockerfile: build/Dockerfile
+          policy: fixture policy.yml
+          report-dir: fixture reports/clean
+
+      - name: Add a synthetic credential to the tracked caller source
+        run: printf '\npassword = "synthetic-integration-fixture"\n' >> 'caller project/services/api/config/settings.py'
+
+      - name: Scan the caller with a blocking policy finding
+        id: blocked
+        uses: ./dockguard-source
+        continue-on-error: true
+        with:
+          image: dockguard-fixture:local
+          source-root: caller project
+          source-dir: services/api
+          dockerfile: build/Dockerfile
+          policy: fixture policy.yml
+          report-dir: fixture reports/blocked
+
+      - name: Verify the gate outcomes, image IDs, and reports
+        env:
+          CLEAN_OUTCOME: ${{ steps.clean.outcome }}
+          BLOCKED_OUTCOME: ${{ steps.blocked.outcome }}
+          CLEAN_ID: ${{ steps.clean.outputs.image-id }}
+          BLOCKED_ID: ${{ steps.blocked.outputs.image-id }}
+          CLEAN_REPORT: ${{ steps.clean.outputs.security-report }}
+          BLOCKED_REPORT: ${{ steps.blocked.outputs.security-report }}
+          CLEAN_SARIF: ${{ steps.clean.outputs.sarif-report }}
+          BLOCKED_SARIF: ${{ steps.blocked.outputs.sarif-report }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          import subprocess
+          from pathlib import Path
+
+          assert os.environ["CLEAN_OUTCOME"] == "success"
+          assert os.environ["BLOCKED_OUTCOME"] == "failure"
+          image_id = subprocess.check_output([
+              "docker", "image", "inspect", "--format", "{{.Id}}", "dockguard-fixture:local",
+          ], text=True).strip()
+          assert os.environ["CLEAN_ID"] == os.environ["BLOCKED_ID"] == image_id
+          for step, directory, decision in (("CLEAN", "clean", "PASS"), ("BLOCKED", "blocked", "FAIL")):
+              path = Path(os.environ[f"{step}_REPORT"])
+              assert path == Path.cwd() / "fixture reports" / directory / "security-report.json"
+              report = json.loads(path.read_text(encoding="utf-8"))
+              assert report["decision"] == decision and report["image"] == image_id
+              assert set(report["scanners"]) == {"code_scanner", "docker_scanner", "trivy_scanner"}
+              assert all(scanner["status"] == "success" for scanner in report["scanners"].values())
+              sarif_path = Path(os.environ[f"{step}_SARIF"])
+              assert sarif_path == path.with_name("source-findings.sarif")
+              sarif = json.loads(sarif_path.read_text(encoding="utf-8"))
+              run, = sarif["runs"]
+              assert sarif["version"] == "2.1.0" and run["invocations"] == [{"executionSuccessful": True}]
+              if decision == "FAIL":
+                  assert report["reasons"] == ["CODE-001: 1 blocking finding(s)"]
+                  finding, = report["scanners"]["code_scanner"]["findings"]
+                  assert finding["file"] == "services/api/config/settings.py" and finding["rule_id"] == "CODE-001"
+                  assert "synthetic-integration-fixture" not in path.read_text(encoding="utf-8")
+                  result, = run["results"]
+                  assert result["ruleId"] == "CODE-001"
+                  assert result["locations"] == [{"physicalLocation": {
+                      "artifactLocation": {"uri": "services/api/config/settings.py"}, "region": {"startLine": 3},
+                  }}]
+                  assert "synthetic-integration-fixture" not in sarif_path.read_text(encoding="utf-8")
+              else:
+                  assert run["results"] == []
+          print("Python service passed the scoped clean and blocking scenarios.")
+          PY
+
+      - name: Build a Node.js caller without tracked Python files
+        run: |
+          mkdir 'node project'
+          cp 'caller project/fixture policy.yml' 'node project/policy.yml'
+          cd 'node project'
+          git init -q
+          cat > server.js <<'EOF'
+          const http = require('node:http');
+          http.createServer((_request, response) => response.end('ok')).listen(8080, '0.0.0.0');
+          EOF
+          cat > Dockerfile <<'EOF'
+          FROM node:22-alpine
+          WORKDIR /app
+          COPY server.js .
+          USER node
+          CMD ["node", "server.js"]
+          EOF
+          printf '.git\n' > .dockerignore
+          git add server.js Dockerfile policy.yml .dockerignore
+          docker build --tag dockguard-node-fixture:local .
+
+      - name: Scan the Node.js caller in auto mode
+        id: node
+        uses: ./dockguard-source
+        with:
+          image: dockguard-node-fixture:local
+          source-root: node project
+          source-mode: auto
+          policy: policy.yml
+          report-dir: fixture reports/node
+
+      - name: Verify that Dockerfile and image scanning ran for Node.js
+        env:
+          NODE_REPORT: ${{ steps.node.outputs.security-report }}
+          NODE_SARIF: ${{ steps.node.outputs.sarif-report }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          report = json.loads(Path(os.environ["NODE_REPORT"]).read_text(encoding="utf-8"))
+          assert report["decision"] == "PASS"
+          statuses = {name: scan["status"] for name, scan in report["scanners"].items()}
+          assert statuses == {"code_scanner": "not_applicable", "docker_scanner": "success", "trivy_scanner": "success"}
+          assert report["image_counts"] is not None
+          sarif = json.loads(Path(os.environ["NODE_SARIF"]).read_text(encoding="utf-8"))
+          assert sarif["runs"][0]["invocations"] == [{"executionSuccessful": True}]
+          print("Node.js caller passed their Dockerfile and image policy checks.")
+          PY
+
+      - name: Upload the integration reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          name: dockguard-action-integration
+          path: |
+            fixture reports/*/security-report.json
+            fixture reports/*/source-findings.sarif
+          if-no-files-found: warn
+          retention-days: 14

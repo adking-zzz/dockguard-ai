@@ -53,7 +53,7 @@ Counts are findings, not distinct CVE identifiers. A CVE affecting multiple inst
 
 ## Enforcement
 
-The policy engine validates the version, exact expected top-level keys, supported blocking rules without duplicate entries, and non-negative integer thresholds. Each of the three required scanners must succeed and provide valid findings. Otherwise the result is FAIL.
+The policy engine validates the version, exact expected top-level keys, supported blocking rules without duplicate entries, and non-negative integer thresholds. Dockerfile and Trivy must succeed and provide valid findings. The Python scanner must also succeed in the default `python` source mode. In `auto` mode, an empty Python scan scope may report `not_applicable` after the Git index is read successfully. Scanner errors still produce FAIL.
 
 The CLI returns exit code `0` for PASS or `1` for FAIL. Scanner or report execution errors also prevent successful CI publication. The workflow requires both a successful gate and an eligible `main` branch event before Docker Hub login and push.
 

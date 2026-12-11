@@ -38,35 +38,47 @@ def candidate_error(response, candidate, turn):
 
 
 def validate_answer(text, observed_ids):
+    if not isinstance(text, str):
+        raise AgentError("Model output was not text")
+    text = text.strip()
+    if text.startswith("```"):
+        match = re.fullmatch(r"```(?:json)?\s*([\s\S]+?)\s*```", text, re.I)
+        if not match:
+            raise AgentError("Model output had an invalid JSON code fence")
+        text = match.group(1)
     try:
-        text = text.strip()
-        if text.startswith("```"):
-            match = re.fullmatch(r"```(?:json)?\s*([\s\S]+?)\s*```", text, re.I)
-            if not match:
-                raise ValueError
-            text = match.group(1)
         answer = json.loads(text)
-        if not isinstance(answer, dict) or set(answer) != {"summary", "recommendations", "limitations"}:
-            raise ValueError
-        for key in ("summary", "limitations"):
-            if not isinstance(answer[key], str) or not 1 <= len(answer[key].strip()) <= 1600:
-                raise ValueError
-        items = answer["recommendations"]
-        if not isinstance(items, list) or len(items) > 6:
-            raise ValueError
-        for item in items:
-            if not isinstance(item, dict) or set(item) != {"finding_ids", "explanation", "action"}:
-                raise ValueError
-            ids = item["finding_ids"]
-            if (not isinstance(ids, list) or not 1 <= len(ids) <= 12
-                    or not all(isinstance(i, str) and i in observed_ids for i in ids)):
-                raise ValueError
-            for key in ("explanation", "action"):
-                if not isinstance(item[key], str) or not 1 <= len(item[key].strip()) <= 1600:
-                    raise ValueError
-        return answer
-    except (TypeError, ValueError, AttributeError):
-        raise AgentError("Model output failed JSON or evidence validation") from None
+    except (ValueError, RecursionError):
+        raise AgentError("Model output could not be parsed as JSON") from None
+
+    if not isinstance(answer, dict) or set(answer) != {"summary", "recommendations", "limitations"}:
+        raise AgentError("Model output did not match the top-level report schema")
+
+    def validate_text(value, field):
+        if not isinstance(value, str) or not 1 <= len(value.strip()) <= 1600:
+            raise AgentError(f"Model output had invalid text in {field}")
+        try:
+            value.encode("utf-8")
+        except UnicodeEncodeError:
+            raise AgentError(f"Model output had invalid Unicode in {field}") from None
+
+    for key in ("summary", "limitations"):
+        validate_text(answer[key], key)
+    items = answer["recommendations"]
+    if not isinstance(items, list) or len(items) > 6:
+        raise AgentError("Model output had an invalid recommendations list")
+    for index, item in enumerate(items, 1):
+        field = f"recommendation {index}"
+        if not isinstance(item, dict) or set(item) != {"finding_ids", "explanation", "action"}:
+            raise AgentError(f"Model output did not match the schema for {field}")
+        ids = item["finding_ids"]
+        if not isinstance(ids, list) or not 1 <= len(ids) <= 12:
+            raise AgentError(f"Model output had an invalid finding_ids list in {field}")
+        if not all(isinstance(identifier, str) and identifier in observed_ids for identifier in ids):
+            raise AgentError(f"Model output cited unobserved evidence in {field}")
+        for key in ("explanation", "action"):
+            validate_text(item[key], f"{field} {key}")
+    return answer
 
 
 def run_agent(tools, client):
@@ -161,6 +173,10 @@ def render_report(tools, status, model, answer=None, note=None):
         lines.append("- " + entry["tool"] + suffix)
     if not tools.trace:
         lines.append("- None")
+    lines += ["", f"Evidence returned by tools: {len(tools.seen)} / {len(tools.rows)} findings."]
+    if tools.blocking_ids:
+        lines.append(f"Evidence contributing to a policy block: "
+                     f"{len(tools.seen & tools.blocking_ids)} / {len(tools.blocking_ids)} findings.")
     lines += ["", "### AI recommendations (advisory only)", ""]
     if answer:
         lines += [literal(answer["summary"]), ""]

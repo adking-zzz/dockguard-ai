@@ -59,6 +59,9 @@ class ReportTools:
             raise ValueError("Invalid scanner results or reasons")
         self.decision = report["decision"]
         self.reasons = [safe_reason(r) for r in reasons[:100]]
+        blocking_rules = {r.split(":", 1)[0] for r in self.reasons if r.startswith(("CODE-", "DOCKER-"))}
+        blocking_levels = {r.split()[1].rstrip(":") for r in self.reasons if r.startswith("Image ")}
+        self.blocking_ids = set()
         self.rows = []
         self.statuses = {}
         self.seen = set()
@@ -69,7 +72,8 @@ class ReportTools:
             if not isinstance(result, dict):
                 raise ValueError("Invalid scanner result")
             status = result.get("status", "missing")
-            if status not in ("success", "error", "missing"):
+            if (status not in ("success", "error", "missing")
+                    and (status != "not_applicable" or scanner != "code_scanner")):
                 raise ValueError("Invalid scanner status")
             findings = result.get("findings", [])
             if not isinstance(findings, list) or len(findings) > 50000:
@@ -94,9 +98,12 @@ class ReportTools:
                     # Local rendering only; this mapping is never sent to Gemini.
                     path = f.get("file")
                     self.local_locations[fid] = (path if isinstance(path, str) else "", row["line"])
+                if f["rule_id"] in blocking_rules or (scanner == "trivy_scanner" and f["severity"] in blocking_levels):
+                    self.blocking_ids.add(fid)
                 self.rows.append(row)
-        self.rows.sort(key=lambda r: (0 if r["scanner"] != "trivy_scanner" else 1,
-                                      LEVELS.index(r["severity"]), r["id"]))
+        self.rows.sort(key=lambda r: (r["id"] not in self.blocking_ids,
+                                      r["scanner"] == "trivy_scanner",
+                                      LEVELS.index(r["severity"]), not r.get("fixed_version"), r["id"]))
 
     def get_scan_summary(self):
         counts = Counter(r["severity"] for r in self.rows if r["scanner"] == "trivy_scanner")
@@ -104,7 +111,7 @@ class ReportTools:
                 "scanners": {s: v.copy() for s, v in self.statuses.items()},
                 "image_counts": {level: counts[level] for level in LEVELS}
                 if self.statuses["trivy_scanner"]["status"] == "success" else None,
-                "total_findings": len(self.rows)}
+                "total_findings": len(self.rows), "blocking_findings": len(self.blocking_ids)}
 
     def list_findings(self, scanner="all", severity="all", offset=0, limit=8):
         if scanner not in ("all", *SCANNERS) or severity not in ("all", *LEVELS):
