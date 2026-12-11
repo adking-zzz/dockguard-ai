@@ -38,13 +38,19 @@ jobs:
         shell: bash
         run: |
           container=$(docker run --detach --publish 127.0.0.1::5000 "dockguard-demo:$GITHUB_SHA")
-          trap 'docker rm --force "$container" >/dev/null' EXIT
+          cleanup() {
+            if [[ $? -ne 0 ]]; then
+              docker logs "$container" >&2 || true
+            fi
+            docker rm --force "$container" >/dev/null || true
+          }
+          trap cleanup EXIT
           endpoint=$(docker port "$container" 5000/tcp)
-          curl --fail --silent --show-error --retry 10 --retry-connrefused --retry-delay 1 --max-time 3 \
-            "http://$endpoint/health" |
-            python -c 'import json, sys; assert json.load(sys.stdin) == {"status": "healthy"}'
-          curl --fail --silent --show-error --max-time 3 "http://$endpoint/" |
-            python -c 'import json, sys; assert json.load(sys.stdin)["message"] == "Hello DockGuard AI"'
+          health=$(curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 \
+            "http://$endpoint/health")
+          python -c 'import json, sys; assert json.load(sys.stdin) == {"status": "healthy"}' <<< "$health"
+          home=$(curl --fail --silent --show-error --max-time 3 "http://$endpoint/")
+          python -c 'import json, sys; assert json.load(sys.stdin)["message"] == "Hello DockGuard AI"' <<< "$home"
           echo "Demo container returned the expected responses from / and /health."
 
       - name: DockGuard security gate
