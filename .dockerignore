@@ -8,6 +8,7 @@ __pycache__
 .env.*
 .vscode
 docs
+examples
 *.zip
 reports
 scanners
@@ -17,4 +18,5 @@ policy_engine.py
 sarif_report.py
 policy.yml
 requirements-dockguard.txt
+requirements-dev.txt
 agent

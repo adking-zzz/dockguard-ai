@@ -1,6 +1,5 @@
 import copy
 import json
-import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -210,7 +209,8 @@ class TestAgent(unittest.TestCase):
             output = Path(directory) / "ai.md"
             original = json.dumps(fixture())
             source.write_text(original, encoding="utf-8")
-            with patch.dict(os.environ, {"GEMINI_API_KEY": "", "GITHUB_STEP_SUMMARY": ""}), \
+            # Replace the mapping without rewriting the Windows process environment.
+            with patch("agent.ai_agent.os.environ", {"GEMINI_API_KEY": ""}), \
                     patch("sys.argv", ["agent", "--report", str(source), "--output", str(output)]), redirect_stdout(StringIO()):
                 self.assertEqual(main(), 0)
             self.assertEqual(source.read_text(), original)
@@ -225,7 +225,7 @@ class TestAgent(unittest.TestCase):
             output = Path(directory) / "ai.md"
             original = json.dumps(fixture())
             source.write_text(original, encoding="utf-8")
-            with patch.dict(os.environ, {"GEMINI_API_KEY": "dummy-for-test", "GITHUB_STEP_SUMMARY": ""}), \
+            with patch("agent.ai_agent.os.environ", {"GEMINI_API_KEY": "dummy-for-test"}), \
                     patch("sys.argv", ["agent", "--report", str(source), "--output", str(output)]), \
                     patch.object(GeminiClient, "generate", side_effect=AgentError("Gemini API HTTP 429")), redirect_stdout(StringIO()):
                 self.assertEqual(main(), 2)
