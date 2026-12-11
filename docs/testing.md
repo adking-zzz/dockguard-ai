@@ -28,6 +28,8 @@ Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the 
 
 The [integration workflow](../.github/workflows/action-integration.yml) builds images for two independent Git repositories. The Python monorepo fixture verifies that `source-dir` selects one service, returns FAIL for a synthetic credential inside that service, and keeps the repository-relative file and line in SARIF. The Node.js fixture verifies that `auto` allows a source scope without Python while still running Dockerfile and Trivy. Fixture policies isolate these regressions from changes in the Trivy database. The job runs locally built images through the gate without registry credentials.
 
+The Node.js fixture also checks that changing the Dockerfile under review to `USER 0` triggers `DOCKER-001` while Trivy still succeeds against the original locally built image. See the [demo walkthrough](demo.md) for the report locations and re-run instructions.
+
 This workflow verifies the separate caller and Action paths on a GitHub runner. To validate private-repository distribution, run the README example from an authorized separate GitHub repository using a commit SHA that contains `action.yml`.
 
 [Integration run #1](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506991) passed both cases and uploaded both JSON reports. [Docker CI #22](https://github.com/adking-zzz/dockguard-ai/actions/runs/48726506753) also passed on the same commit using the default policy.
