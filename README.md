@@ -4,6 +4,8 @@ Automated security gate for Docker projects in GitHub Actions. DockGuard checks 
 
 ## Project 1 demo
 
+See the [demo walkthrough](docs/demo.md) for the presentation sequence, report locations, and instructions to rerun the integration workflow after artifacts expire.
+
 - Open the [integration run](https://github.com/adking-zzz/dockguard-ai/actions/runs/48732847786) and download `dockguard-action-integration` from **Artifacts** while it is available.
 - In `clean/`, `security-report.json` records `PASS` for the selected Python service. In `blocked/`, it records `FAIL` and the blocking rule `CODE-001`. The blocked SARIF report locates the synthetic credential at `services/api/config/settings.py:3`.
 - In `node/`, the report shows `code_scanner: not_applicable` and successful Dockerfile and Trivy checks under the fixture policy.
@@ -218,4 +220,3 @@ All three runs passed 61 automated tests. The observed finding count fell by 98.
 DockGuard currently supports Git-tracked Python files, a limited set of Dockerfile constructs, and Linux container images. The custom scanners are heuristic checks, not comprehensive security analyzers. AI advice must be reviewed by a developer. The base image and application dependencies are not fully locked by digest and version; scan results may also change as vulnerability databases are updated. PASS is not a security certification.
 
 Protect the main branch and review changes to the workflow and policy before merging. A repository writer who can change those files may alter enforcement.
-

@@ -39,7 +39,7 @@ jobs:
           # Exercise caller configuration without depending on changing CVE counts.
           cat > 'fixture policy.yml' <<'EOF'
           version: 1
-          block_rules: [CODE-001]
+          block_rules: [CODE-001, DOCKER-001]
           image:
             max_critical: 100000
             max_high: 100000
@@ -174,6 +174,49 @@ jobs:
           sarif = json.loads(Path(os.environ["NODE_SARIF"]).read_text(encoding="utf-8"))
           assert sarif["runs"][0]["invocations"] == [{"executionSuccessful": True}]
           print("Node.js caller passed their Dockerfile and image policy checks.")
+          PY
+
+      - name: Prepare a Dockerfile with a disallowed runtime user
+        run: sed 's/^USER node$/USER 0/' 'node project/Dockerfile' > 'node project/Dockerfile.root'
+
+      - name: Verify that a Dockerfile finding can block the Node.js caller
+        id: node_blocked
+        uses: ./dockguard-source
+        continue-on-error: true
+        with:
+          image: dockguard-node-fixture:local
+          source-root: node project
+          source-mode: auto
+          dockerfile: Dockerfile.root
+          policy: policy.yml
+          report-dir: fixture reports/node-blocked
+
+      - name: Check the Dockerfile block and SARIF location
+        env:
+          NODE_OUTCOME: ${{ steps.node_blocked.outcome }}
+          NODE_CLEAN_ID: ${{ steps.node.outputs.image-id }}
+          NODE_BLOCKED_ID: ${{ steps.node_blocked.outputs.image-id }}
+          NODE_REPORT: ${{ steps.node_blocked.outputs.security-report }}
+          NODE_SARIF: ${{ steps.node_blocked.outputs.sarif-report }}
+        run: |
+          python - <<'PY'
+          import json
+          import os
+          from pathlib import Path
+
+          assert os.environ["NODE_OUTCOME"] == "failure"
+          report = json.loads(Path(os.environ["NODE_REPORT"]).read_text(encoding="utf-8"))
+          assert report["image"] == os.environ["NODE_BLOCKED_ID"] == os.environ["NODE_CLEAN_ID"]
+          assert report["decision"] == "FAIL"
+          assert report["reasons"] == ["DOCKER-001: 1 blocking finding(s)"]
+          assert report["scanners"]["code_scanner"]["status"] == "not_applicable"
+          assert report["scanners"]["trivy_scanner"]["status"] == "success"
+          result, = json.loads(Path(os.environ["NODE_SARIF"]).read_text(encoding="utf-8"))["runs"][0]["results"]
+          assert result["ruleId"] == "DOCKER-001"
+          assert result["locations"] == [{"physicalLocation": {
+              "artifactLocation": {"uri": "Dockerfile.root"}, "region": {"startLine": 4},
+          }}]
+          print("The Dockerfile rule blocked the caller while the image scan completed successfully.")
           PY
 
       - name: Upload the integration reports
