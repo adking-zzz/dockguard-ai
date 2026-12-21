@@ -34,6 +34,25 @@ jobs:
       - name: Build Docker image
         run: docker build -t "dockguard-demo:$GITHUB_SHA" .
 
+      - name: Smoke test the demo container
+        shell: bash
+        run: |
+          container=$(docker run --detach --publish 127.0.0.1::5000 "dockguard-demo:$GITHUB_SHA")
+          cleanup() {
+            if [[ $? -ne 0 ]]; then
+              docker logs "$container" >&2 || true
+            fi
+            docker rm --force "$container" >/dev/null || true
+          }
+          trap cleanup EXIT
+          endpoint=$(docker port "$container" 5000/tcp)
+          health=$(curl --fail --silent --show-error --retry 10 --retry-all-errors --retry-delay 1 --max-time 3 \
+            "http://$endpoint/health")
+          python -c 'import json, sys; assert json.load(sys.stdin) == {"status": "healthy"}' <<< "$health"
+          home=$(curl --fail --silent --show-error --max-time 3 "http://$endpoint/")
+          python -c 'import json, sys; assert json.load(sys.stdin)["message"] == "Hello DockGuard AI"' <<< "$home"
+          echo "Demo container returned the expected responses from / and /health."
+
       - name: DockGuard security gate
         id: gate
         uses: ./
@@ -52,15 +71,25 @@ jobs:
           retention-days: 14
 
       - name: Login Docker Hub
+        id: registry_login
         if: ${{ success() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
         env:
           DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
         run: |
+          if [[ -z "$DOCKERHUB_USERNAME" && -z "$DOCKERHUB_TOKEN" ]]; then
+            echo '::notice::Docker Hub publication skipped because registry secrets are unset.'
+            exit 0
+          fi
+          if [[ -z "$DOCKERHUB_USERNAME" || -z "$DOCKERHUB_TOKEN" ]]; then
+            echo '::error::Configure both DOCKERHUB_USERNAME and DOCKERHUB_TOKEN to publish images.'
+            exit 1
+          fi
           printf '%s' "$DOCKERHUB_TOKEN" | docker login -u "$DOCKERHUB_USERNAME" --password-stdin
+          echo 'authenticated=true' >> "$GITHUB_OUTPUT"
 
       - name: Push Docker image
-        if: ${{ success() && steps.gate.outcome == 'success' && github.ref == 'refs/heads/main' && github.event_name != 'pull_request' }}
+        if: ${{ success() && steps.registry_login.outputs.authenticated == 'true' }}
         env:
           DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
           SCANNED_IMAGE_ID: ${{ steps.gate.outputs.image-id }}

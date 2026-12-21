@@ -1,0 +1,3 @@
+-r requirements.txt
+-r requirements-dockguard.txt
+python-dotenv[cli]==1.2.4
