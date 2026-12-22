@@ -151,7 +151,7 @@ The agent runs against both PASS and FAIL reports. A missing key produces a skip
 
 ### Use DockGuard in another repository
 
-Check out the caller's Git repository and build its image in the same job on a Linux runner with Docker. Call the composite action with the local image tag or ID. Copy [the workflow example](examples/dockguard.yml) into `.github/workflows/dockguard.yml` in your repository. The example uses the `v1.0.0` release. For a fixed reference, use the full commit SHA that the release tag points to. For a private repository, the caller must have access to the action under GitHub Actions sharing settings.
+Check out the caller's Git repository and build its image in the same job on a Linux runner with Docker. Call the composite action with the local image tag or ID. Copy [the workflow example](examples/dockguard.yml) into `.github/workflows/dockguard.yml` in your repository. The example uses the `v1.1.0` release. For a fixed reference, use the full commit SHA that the release tag points to. For a private repository, the caller must have access to the action under GitHub Actions sharing settings.
 
 ```yaml
 name: DockGuard security check
@@ -171,7 +171,7 @@ jobs:
       - run: docker build -t my-app:local .
       - name: DockGuard security gate
         id: dockguard
-        uses: adking-zzz/dockguard-ai@v1.0.0
+        uses: adking-zzz/dockguard-ai@v1.1.0
         with:
           image: my-app:local
           source-mode: auto
@@ -205,7 +205,7 @@ When `actions/checkout` uses `path: app-src`, build from `app-src` and pass `sou
 For a monorepo, use one gate step per image. For example, after building `orders:ci`, scan the Python files in `services/orders` and its Dockerfile with the following step. Findings keep paths relative to the repository root so reviewers can find them in GitHub.
 
 ```yaml
-- uses: adking-zzz/dockguard-ai@v1.0.0
+- uses: adking-zzz/dockguard-ai@v1.1.0
   with:
     image: orders:ci
     source-dir: services/orders
