@@ -39,6 +39,33 @@ Any finding whose code or Dockerfile rule is listed in `block_rules` blocks rele
 
 Rule names and severities describe the current implementation. They do not imply exhaustive coverage of equivalent insecure constructs.
 
+## Severity assessment methodology
+
+Custom source and Dockerfile rules use a project-defined baseline risk matrix:
+likelihood (1 rare, 2 unlikely, 3 possible, 4 likely, 5 almost certain) multiplied
+by impact (1 negligible, 2 minor, 3 moderate, 4 major, 5 severe).
+Scores 1–4 are LOW, 5–11 MEDIUM, 12–19 HIGH and 20–25 CRITICAL.
+
+| Rule | Likelihood | Impact | Score |
+|---|---:|---:|---:|
+| CODE-001/002/003 | 4 | 4 | 16 |
+| DOCKER-001 | 3 | 5 | 15 |
+| DOCKER-002 | 3 | 3 | 9 |
+| DOCKER-003/004 | 4 | 4 | 16 |
+
+These are baseline assumptions, not measured probabilities or CVSS scores.
+The scanner computes the score and includes its rationale in each JSON finding.
+Actual exploitability depends on deployment, credential validity and access.
+
+Image findings retain Trivy's authoritative severity, which may reflect vendor
+advisories rather than CVSS alone. Available CVSS v3 scores and vectors are
+included with their source in `assessment.cvss_v3`; an empty list means no
+usable score was supplied. Scores are not fabricated or used to override the
+gate. CVSS v3 qualitative bands are 0 NONE, 0.1–3.9 LOW, 4–6.9 MEDIUM,
+7–8.9 HIGH and 9–10 CRITICAL (https://www.first.org/cvss/v3.1/specification-document).
+
+The existing blocking rules and image thresholds remain unchanged.
+
 ## Image thresholds
 
 | Severity | Maximum allowed | Effect |

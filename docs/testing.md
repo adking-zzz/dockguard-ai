@@ -9,18 +9,19 @@ python -m pip install -r requirements-dockguard.txt
 python -m unittest discover -s tests -v
 ```
 
-The suite contains 74 tests in the current implementation:
+The suite contains 79 tests.
 
 | Test module | Tests | Coverage |
 |---|---:|---|
 | `test_code_scanner.py` | 7 | Literal credentials, safe assignments, comments, parse errors, no secret value in report |
 | `test_docker_scanner.py` | 11 | Rule detection, multi-stage and multi-line parsing, variable references |
-| `test_trivy_scanner.py` | 7 | Normalization, scan targets, malformed output, Docker/Trivy invocation |
+| `test_risk.py` | 4 | Risk thresholds, rule profiles, CVSS v3 scores and vector formats |
+| `test_trivy_scanner.py` | 8 | Normalization, vendor severity preservation, scan targets, malformed output, Docker/Trivy invocation |
 | `test_policy_engine.py` | 10 | PASS, blocked rules, threshold boundaries, missing/error scanners, validation |
 | `test_security_gate.py` | 10 | Gate orchestration, scan errors, SARIF, directory scope, optional Python and enforced image policy |
 | `test_ai_agent.py` | 19 | Tool access, blocking-evidence validation, advisory fallback, and reports without a Python scan |
 | `test_agent_reliability.py` | 10 | Retry budget, HTTP failures, candidate diagnostics, model-specific configuration |
-| Total | 74 | |
+| Total | 79 | |
 
 Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the suite alone does not prove that live external services are working.
 

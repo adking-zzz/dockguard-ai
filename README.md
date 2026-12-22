@@ -135,7 +135,7 @@ Relative Dockerfile, policy and report paths are resolved from the current worki
 
 The default policy blocks all seven configured Python and Dockerfile rules, any CRITICAL or UNKNOWN image finding, and more than five HIGH image findings. A required scanner error or invalid policy also blocks release. MEDIUM and LOW findings are recorded but have no blocking threshold in version 1.
 
-See [Security policy](docs/security-policy.md) for the rule catalog and configuration.
+Custom rules calculate a baseline likelihood × impact risk score; image findings retain Trivy severity and include available CVSS v3 evidence in the JSON report. See [Security policy](docs/security-policy.md) for the rule catalog and configuration.
 
 ### Optional AI review
 

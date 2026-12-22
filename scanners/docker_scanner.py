@@ -5,6 +5,11 @@ import re
 import shlex
 from pathlib import Path
 
+if __package__:
+    from .risk import assess
+else:
+    from risk import assess
+
 
 def read_instructions(path: Path):
     parts = []
@@ -38,11 +43,11 @@ def scan_file(path: Path) -> list[dict]:
     stages = set()
     from_line = user = user_line = None
 
-    def add(rule_id, line, severity, message):
+    def add(rule_id, line, message):
         findings.append({
             "scanner": "docker_scanner", "rule_id": rule_id,
             "file": str(path), "line": line,
-            "severity": severity, "message": message,
+            **assess(rule_id), "message": message,
         })
 
     for line, instruction, value in read_instructions(path):
@@ -59,11 +64,11 @@ def scan_file(path: Path) -> list[dict]:
             if image.lower() not in stages and image != "scratch":
                 image_name = image.rsplit("/", 1)[-1]
                 if "$" in image:
-                    add("DOCKER-002", line, "MEDIUM", "Base image version cannot be verified")
+                    add("DOCKER-002", line, "Base image version cannot be verified")
                 elif "@" not in image and (
                     ":" not in image_name or image_name.endswith(":latest")
                 ):
-                    add("DOCKER-002", line, "MEDIUM", "Base image uses latest or an implicit tag")
+                    add("DOCKER-002", line, "Base image uses latest or an implicit tag")
             if len(words) == 3:
                 stages.add(words[2].lower())
         elif instruction == "USER":
@@ -77,7 +82,7 @@ def scan_file(path: Path) -> list[dict]:
                     raise ValueError("Invalid RUN exec form")
                 command = " ".join(args)
             if re.search(r"\bchmod\s+(?:-\S+\s+)*0?777\b", command):
-                add("DOCKER-003", line, "HIGH", "Overly permissive chmod 777 detected")
+                add("DOCKER-003", line, "Overly permissive chmod 777 detected")
         elif instruction in ("ENV", "ARG"):
             words = shlex.split(value)
             if not words:
@@ -94,14 +99,14 @@ def scan_file(path: Path) -> list[dict]:
                     r"\$[A-Za-z_][A-Za-z0-9_]*|\$\{[A-Za-z_][A-Za-z0-9_]*\}", secret
                 )
                 if separator and sensitive and secret and not reference:
-                    add("DOCKER-004", line, "HIGH", "Hardcoded secret detected in ENV or ARG")
+                    add("DOCKER-004", line, "Hardcoded secret detected in ENV or ARG")
 
     if from_line is None:
         raise ValueError("Missing FROM instruction")
     if (not user or user.lower() == "root" or "$" in user
         or not re.fullmatch(r"[A-Za-z0-9_.-]+", user)
         or (user.isdecimal() and not user.strip("0"))):
-        add("DOCKER-001", user_line or from_line, "HIGH",
+        add("DOCKER-001", user_line or from_line,
             "Final stage has no verifiable explicit non-root USER")
     return sorted(findings, key=lambda item: (item["line"], item["rule_id"]))
 
