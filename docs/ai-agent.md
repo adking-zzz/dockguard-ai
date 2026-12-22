@@ -19,6 +19,36 @@ python -m agent.ai_agent --report reports/security-report.json --output reports/
 
 The report and output paths must be different. The default input is `reports/security-report.json`; the default output is `reports/ai-report.md`.
 
+## Python logic review
+
+`python -m agent.code_review` is a separate, optional CLI for functional correctness. It needs no gate report. Run it from the repository root on a Git-tracked Python file. The working copy, including any uncommitted edits, is the input. Select one uniquely named function or method with `--function` to limit context. Whole files must fit within 128 KiB and the chosen text within 400 lines and 16 KiB. Use UTF-8 with LF or CRLF endings and a simple repository-relative path.
+
+### Model and offline modes
+
+Only `--send-source` calls Gemini. It sends numbered lines including docstrings, literals and comments. It does not send a filename, neighbouring functions outside the selected span or a security report. Inspect your file first. The local checks reject some possible secrets, including the existing Python credential rules, but cannot identify all sensitive data. Do not send private source without permission.
+
+```sh
+python -m agent.code_review examples/shipping.py --function shipping_fee --send-source
+```
+
+This uses the same Gemini environment variables as the advisory command. To load them from a local `.env` with the development dependencies installed, prefix the command with `python -m dotenv -f .env run --`.
+
+To reproduce the example without a network call, supply the [handwritten response](../examples/shipping-review.json) instead. This exercises validation and diff generation. It does not measure the model's ability to detect the defect.
+
+```sh
+python -m agent.code_review examples/shipping.py --function shipping_fee --response examples/shipping-review.json
+```
+
+### Reviewing a proposed change
+
+The model looks for contradictions between the implementation and its intended behaviour. Each hypothesis needs a concrete example, a predicted result, an expected result and exact source lines. An empty list means no issue was reported. Limited context can cause missed issues and false positives.
+
+The CLI accepts up to five findings, checks line numbers and original text, then builds each proposed edit against the same original snapshot. It rejects mismatched evidence and checks for changes during the review. Each independent suggestion can replace up to 12 lines with up to 20 lines. A missing or invalid replacement leaves the finding available for manual review.
+
+For a patch, DockGuard parses and compiles the proposed text without executing it, checks for import changes and possible sensitive literals, then runs `git apply --check`. A function-scoped patch must leave the surrounding syntax tree and function signature unchanged. These checks establish syntax and applicability only. They cannot establish safe behaviour or correctness.
+
+Each successful run creates a fresh ignored directory under `reports/code-review-*/` with `review.md` and any `fix-N.patch` files. The diff can include nearby source lines. Keep these artifacts private. Review each patch, reproduce the stated example, test neighbouring cases and run the relevant suite before accepting a change. No changes are applied automatically. Exit code 0 means review completed, including when findings exist. Exit code 2 means the review could not complete.
+
 ## Reading the advisory
 
 The Vietnamese recommendations separate the likely cause and impact, the proposed action, and a verification step. Treat causal explanations as hypotheses to review. The evidence lines display the actual scanner values even when the model is unavailable.
@@ -83,7 +113,7 @@ The initial model round requires `get_scan_summary`. If findings exist, the loop
 
 The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `root_cause`, `action` and `verification`. Referenced IDs must have been returned by an actual tool call. When the report contains blocking evidence, the response must cite at least one such finding. The advisory shows how many distinct findings the tools returned, including coverage of findings contributing to a policy block when present. A developer must review the substance of the advice.
 
-Gemini receives selected metadata including rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. Custom risk scores must match the local rule profile. The agent uses the local rationale and never forwards free-form rationale text from a report. For image findings it includes up to three valid source/score pairs with canonical CVSS v3 base vectors where available. Missing or inconsistent optional assessments are omitted. Trivy severity still drives the image policy. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
+In the report-only workflow, Gemini receives selected metadata including rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. Custom risk scores must match the local rule profile. The agent uses the local rationale and never forwards free-form rationale text from a report. For image findings it includes up to three valid source/score pairs with canonical CVSS v3 base vectors where available. Missing or inconsistent optional assessments are omitted. Trivy severity still drives the image policy. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
 
 ## Reliability and failure behavior
 
