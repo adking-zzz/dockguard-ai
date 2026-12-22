@@ -151,6 +151,12 @@ class TestLocalPreview(unittest.TestCase):
         self.assertIn("1 → 0", result)
         self.assertIn("@@ -3,0 +4 @@", result)
 
+    def test_preview_line_count_matches_scanner_for_cr_endings(self):
+        self.path.write_bytes(b"FROM python:3.12\rUSER root\r")
+        self.report["scanners"]["docker_scanner"]["findings"] = scan_file(self.path)
+        result = preview_user(ReportTools(self.report), self.path, "10001")
+        self.assertIn("@@ -2,0 +3 @@", result)
+
     def test_invalid_uid_or_stale_report_skips_patch(self):
         for uid in ("0", "-1", "1\nRUN echo", "2147483648", "root", "00"):
             self.assertNotIn("+USER", preview_user(self.tools, self.path, uid))
