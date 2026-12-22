@@ -32,7 +32,7 @@ def cvss_evidence(vulnerability):
         vector = entry.get("V3Vector")
         item = {"source": source, "score": score}
         if (isinstance(vector, str) and len(vector) <= 120
-                and re.fullmatch(r"CVSS:3\\.[01]/(?:[A-Z]+:[A-Z]+/)*[A-Z]+:[A-Z]+", vector)):
+                and re.fullmatch(r"CVSS:3\.[01]/(?:[A-Z]+:[A-Z]+/)*[A-Z]+:[A-Z]+", vector)):
             item["vector"] = vector
         evidence.append(item)
     return evidence

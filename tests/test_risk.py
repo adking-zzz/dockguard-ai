@@ -20,11 +20,20 @@ class TestRiskAssessment(unittest.TestCase):
             self.assertEqual(result["severity"], "MEDIUM" if rule == "DOCKER-002" else "HIGH")
 
     def test_cvss(self):
-        vector = "CVSS:3.1/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
-        self.assertEqual(cvss_evidence({"CVSS": {"nvd": {"V3Score": 9.8, "V3Vector": vector}}}),
-                         [{"source": "nvd", "score": 9.8, "vector": vector}])
+        for version in ("3.0", "3.1"):
+            with self.subTest(version=version):
+                vector = f"CVSS:{version}/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                entry = {"V3Score": 9.8, "V3Vector": vector}
+                self.assertEqual(cvss_evidence({"CVSS": {"nvd": entry}}),
+                                 [{"source": "nvd", "score": 9.8, "vector": vector}])
 
     def test_missing_or_invalid_cvss(self):
         self.assertEqual(cvss_evidence({}), [])
+        for version in ("3x1", "3.2", "4.0"):
+            with self.subTest(version=version):
+                vector = f"CVSS:{version}/AV:N/AC:L/PR:N/UI:N/S:U/C:H/I:H/A:H"
+                entry = {"V3Score": 9.8, "V3Vector": vector}
+                self.assertEqual(cvss_evidence({"CVSS": {"nvd": entry}}),
+                                 [{"source": "nvd", "score": 9.8}])
         self.assertEqual(cvss_evidence({"CVSS": {"nvd": {"V3Score": float("nan")},
                                                  "vendor": {"V3Score": True}}}), [])
