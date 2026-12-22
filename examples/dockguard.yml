@@ -15,7 +15,7 @@ jobs:
       - run: docker build -t my-app:local .
       - name: DockGuard security gate
         id: dockguard
-        uses: adking-zzz/dockguard-ai@v1.0.0
+        uses: adking-zzz/dockguard-ai@v1.1.0
         with:
           image: my-app:local
           source-mode: auto
