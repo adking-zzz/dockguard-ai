@@ -31,7 +31,7 @@ def preview_user(tools, dockerfile: Path, uid: str):
         if expected != actual:
             return "Dockerfile không khớp với phát hiện trong báo cáo. Hãy quét lại trước khi thử."
         # Append after build steps. Never echo context lines, which can contain secrets.
-        line = source.count("\n") + int(not source.endswith("\n"))
+        line = len(source.splitlines())
         candidate = source + ("" if source.endswith("\n") else "\n") + f"USER {uid}\n"
         after = scan_text(candidate, dockerfile)
     except (ValueError, TypeError, OSError):

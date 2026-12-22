@@ -86,7 +86,8 @@ Image findings additionally include `vulnerability_id`, `package`, `installed_ve
 - The Git index and the optional source directory define Python file scope. File contents are read from the working tree. Result locations are relative to the Git repository root. Unsupported symbolic links and certain parsing failures are rejected.
 - The gate validates required scanner statuses, supported rules, severity values and policy structure. Missing or invalid required data blocks release.
 - Scanner success indicates successful execution, not absence of findings.
-- The AI agent receives a restricted view of the report, not the raw source files. It has no shell, file-editing or publication tool. Its output is separate from the gate report. When requested by the CLI user, a local preview reads the specified Dockerfile and rescans a proposed `USER` instruction in memory after the agent finishes. Gemini cannot choose the file or UID.
+- The report-only AI agent receives a restricted view of the report. It has no shell, file-editing or publication tool. Its output is separate from the gate report. When requested by the CLI user, a local preview reads the specified Dockerfile and rescans a proposed `USER` instruction in memory after the agent finishes. Gemini cannot choose the file or UID.
+- The separate `agent.code_review` CLI can send selected Python source to Gemini with explicit `--send-source`. It accepts line replacements only for the chosen file and generates patch files locally. It never applies the change, runs model output or affects the gate. The offline `--response` mode makes no Gemini call.
 - The CI workflow uses a read-only GitHub token and repository secrets for external services. Secret-bearing workflows should only execute reviewed code.
 - This is not an independent security boundary against users who can modify workflow or policy files. Branch protection and review are recommended.
 

@@ -1,0 +1,17 @@
+{
+  "findings": [
+    {
+      "start_line": 6,
+      "before": [
+        "    return 0 if total > 500 else 25"
+      ],
+      "after": [
+        "    return 0 if total >= 500 else 25"
+      ],
+      "reason": "Điều kiện > loại đơn hàng có tổng đúng 500, trong khi mô tả hàm cho miễn phí từ 500.",
+      "example": "shipping_fee(500)",
+      "observed": "25",
+      "expected": "0. Kiểm tra thêm 499 và 501 để giữ nguyên phí 25 và 0 ở hai phía của ngưỡng."
+    }
+  ]
+}

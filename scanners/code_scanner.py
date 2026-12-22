@@ -19,8 +19,10 @@ RULES = [
 
 def scan_file(path: Path) -> list[dict]:
     with tokenize.open(path) as file:
-        tree = ast.parse(file.read(), filename=str(path))
+        return scan_tree(ast.parse(file.read(), filename=str(path)), path)
 
+
+def scan_tree(tree: ast.AST, path: Path) -> list[dict]:
     findings = []
 
     for node in ast.walk(tree):

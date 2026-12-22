@@ -157,6 +157,22 @@ The CLI shows an insertion and compares Dockerfile findings in memory. It leaves
 
 The agent runs against both PASS and FAIL reports. A missing key produces a skipped report; API or response-validation failures produce an error report. Neither changes the security decision. See [AI agent](docs/ai-agent.md) for configuration and limitations.
 
+### Python logic review and patch previews
+
+From the repository root, try an offline example with a handwritten response. The [example](examples/shipping.py) promises free shipping at 500 but currently charges a fee at exactly 500.
+
+```sh
+python -m agent.code_review examples/shipping.py --function shipping_fee --response examples/shipping-review.json
+```
+
+Open the printed `reports/code-review-*/review.md` and inspect `fix-1.patch`. The offline command checks the supplied finding and creates the patch. To ask Gemini to find issues independently, set `GEMINI_API_KEY` and run the following command only with code you can share.
+
+```sh
+python -m agent.code_review examples/shipping.py --function shipping_fee --send-source
+```
+
+**`--send-source` sends the selected Python source to Gemini**, including comments and literals. Omit `--function` to review the whole file. The command checks syntax and patch applicability locally. Review the diff and test its behaviour before using it. The existing gate, GitHub Action and report-only AI review do not invoke this command. See [limits and verification](docs/ai-agent.md#python-logic-review).
+
 ## GitHub Actions
 
 ### Use DockGuard in another repository
