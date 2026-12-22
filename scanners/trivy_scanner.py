@@ -1,6 +1,7 @@
 """Scan a local Docker image with a pinned Trivy container; no socket mount."""
 import argparse
 import json
+import re
 import subprocess
 import tempfile
 from pathlib import Path
@@ -12,6 +13,29 @@ SEVERITIES = ("UNKNOWN", "LOW", "MEDIUM", "HIGH", "CRITICAL")
 
 class ScannerError(RuntimeError):
     """A required scan could not be completed or validated."""
+
+
+def cvss_evidence(vulnerability):
+    """Keep bounded CVSS v3 evidence; never override Trivy's severity."""
+    data = vulnerability.get("CVSS")
+    if not isinstance(data, dict):
+        return []
+    evidence = []
+    for source, entry in sorted(data.items()):
+        if (not isinstance(source, str) or not source.isascii()
+                or not source.replace("-", "").replace("_", "").isalnum()
+                or len(source) > 40 or not isinstance(entry, dict)):
+            continue
+        score = entry.get("V3Score")
+        if type(score) not in (int, float) or not 0 <= score <= 10:
+            continue
+        vector = entry.get("V3Vector")
+        item = {"source": source, "score": score}
+        if (isinstance(vector, str) and len(vector) <= 120
+                and re.fullmatch(r"CVSS:3\\.[01]/(?:[A-Z]+:[A-Z]+/)*[A-Z]+:[A-Z]+", vector)):
+            item["vector"] = vector
+        evidence.append(item)
+    return evidence
 
 
 def parse_report(data: dict) -> list[dict]:
@@ -49,7 +73,8 @@ def parse_report(data: dict) -> list[dict]:
                 "rule_id": "IMAGE-001" if severity == "CRITICAL" else
                            "IMAGE-002" if severity == "HIGH" else "IMAGE-003",
                 "file": result["Target"], "line": None,
-                "severity": severity, "message": "Known package vulnerability detected",
+                "severity": severity, "assessment": {"method": "trivy-reported",
+                    "cvss_v3": cvss_evidence(vulnerability)}, "message": "Known package vulnerability detected",
                 "vulnerability_id": identifier, "package": package,
                 "installed_version": str(vulnerability.get("InstalledVersion") or ""),
                 "fixed_version": str(vulnerability.get("FixedVersion") or ""),

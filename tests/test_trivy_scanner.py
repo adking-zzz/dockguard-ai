@@ -24,6 +24,13 @@ class TestTrivyScanner(unittest.TestCase):
         self.assertEqual([f["rule_id"] for f in findings], ["IMAGE-001", "IMAGE-002", "IMAGE-003"])
         self.assertNotIn("synthetic-do-not-report", str(findings))
 
+    def test_cvss_does_not_override_vendor_severity(self):
+        data = fixture(["MEDIUM"])
+        data["Results"][0]["Vulnerabilities"][0]["CVSS"] = {"nvd": {"V3Score": 9.8}}
+        finding = trivy.parse_report(data)[0]
+        self.assertEqual(finding["severity"], "MEDIUM")
+        self.assertEqual(finding["assessment"]["cvss_v3"], [{"source": "nvd", "score": 9.8}])
+
     def test_clean(self):
         data = fixture()
         data["Results"][0].pop("Vulnerabilities")

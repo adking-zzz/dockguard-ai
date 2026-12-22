@@ -4,6 +4,11 @@ import json
 import tokenize
 from pathlib import Path
 
+if __package__:
+    from .risk import assess
+else:
+    from risk import assess
+
 
 RULES = [
     ("CODE-001", ("password", "passwd"), "Hardcoded password detected"),
@@ -48,7 +53,7 @@ def scan_file(path: Path) -> list[dict]:
                         "rule_id": rule_id,
                         "file": str(path),
                         "line": target.lineno,
-                        "severity": "HIGH",
+                        **assess(rule_id),
                         "message": message,
                     })
 
