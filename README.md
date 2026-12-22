@@ -145,6 +145,16 @@ Set `GEMINI_API_KEY` in your local `.env` for Gemini analysis. `GEMINI_MODEL` is
 python -m dotenv -f .env run -- python -m agent.ai_agent --report reports/security-report.json --output reports/ai-report.md
 ```
 
+Each recommendation explains the likely cause, proposes an action and describes how to verify it. The advisory includes available risk scores and CVSS evidence. Its coverage table flags blocking groups that the model did not cite.
+
+For a local `DOCKER-001` finding you can also preview a non-root UID. Replace the example UID with one suitable for your application. This command works without a Gemini key.
+
+```sh
+python -m agent.ai_agent --report reports/security-report.json --dockerfile Dockerfile --preview-uid 10001
+```
+
+The CLI shows an insertion and compares Dockerfile findings in memory. It leaves the file and gate decision unchanged. Rebuild and test the image separately after reviewing the proposed change.
+
 The agent runs against both PASS and FAIL reports. A missing key produces a skipped report; API or response-validation failures produce an error report. Neither changes the security decision. See [AI agent](docs/ai-agent.md) for configuration and limitations.
 
 ## GitHub Actions

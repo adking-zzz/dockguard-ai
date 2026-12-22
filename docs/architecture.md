@@ -11,7 +11,7 @@ DockGuard separates security detection, enforcement, and advisory analysis. The 
 | Dockerfile scanner | `scanners/docker_scanner.py` | Parse supported instructions and check configuration rules |
 | Image scanner | `scanners/trivy_scanner.py` | Export a local image, run Trivy, normalize vulnerability findings |
 | Policy engine | `policy_engine.py`, `policy.yml` | Validate policy and scanner results, determine PASS or FAIL |
-| AI review | `agent/ai_agent.py`, `agent/tools.py`, `agent/prompts.py`, `agent/gemini_client.py` | Bounded advisory analysis of an existing report |
+| AI review | `agent/ai_agent.py`, `agent/tools.py`, `agent/prompts.py`, `agent/gemini_client.py`, `agent/assessment.py`, `agent/preview.py` | Bounded advisory analysis of an existing report |
 | CI orchestration | `.github/workflows/docker-ci.yml` | Tests, build, gate, reports, conditional registry publication |
 
 ## Execution flow
@@ -77,6 +77,8 @@ Example normalized finding (illustrative, not an actual scan result):
 }
 ```
 
+The optional `assessment` object holds a baseline risk score for custom rules or source-specific CVSS v3 evidence for image findings. See the [scoring methodology](security-policy.md#severity-assessment-methodology).
+
 Image findings additionally include `vulnerability_id`, `package`, `installed_version`, and `fixed_version`; `line` is null. An empty `fixed_version` means no fixed version was reported by the scanner, not proof that none exists.
 
 ## Trust boundaries and failure handling
@@ -84,7 +86,7 @@ Image findings additionally include `vulnerability_id`, `package`, `installed_ve
 - The Git index and the optional source directory define Python file scope. File contents are read from the working tree. Result locations are relative to the Git repository root. Unsupported symbolic links and certain parsing failures are rejected.
 - The gate validates required scanner statuses, supported rules, severity values and policy structure. Missing or invalid required data blocks release.
 - Scanner success indicates successful execution, not absence of findings.
-- The AI agent receives a restricted view of the report, not the raw source files. It has no shell, file-editing or publication tool. Its output is separate from the gate report.
+- The AI agent receives a restricted view of the report, not the raw source files. It has no shell, file-editing or publication tool. Its output is separate from the gate report. When requested by the CLI user, a local preview reads the specified Dockerfile and rescans a proposed `USER` instruction in memory after the agent finishes. Gemini cannot choose the file or UID.
 - The CI workflow uses a read-only GitHub token and repository secrets for external services. Secret-bearing workflows should only execute reviewed code.
 - This is not an independent security boundary against users who can modify workflow or policy files. Branch protection and review are recommended.
 

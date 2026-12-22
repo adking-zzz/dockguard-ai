@@ -31,7 +31,9 @@ def call(name, args=None, signature="opaque-signature"):
 
 def final(ids=("F0001",), **extra):
     answer = {"summary": "Review summary", "limitations": "Limited scan scope",
-              "recommendations": [{"finding_ids": list(ids), "explanation": "Hardcoded credential", "action": "Read a variable from the environment"}] if ids else []}
+              "recommendations": [{"finding_ids": list(ids), "root_cause": "Hardcoded credential",
+                                   "action": "Read a variable from the environment",
+                                   "verification": "Rescan for CODE-001"}] if ids else []}
     answer.update(extra)
     return {"candidates": [{"content": {"role": "model", "parts": [{"text": json.dumps(answer)}]}, "finishReason": "STOP"}]}
 
@@ -118,7 +120,7 @@ class TestAgent(unittest.TestCase):
             (json.dumps({**answer, "private-payload": True}), "top-level report schema"),
             (json.dumps({**answer, "summary": "\ud800"}), "invalid Unicode in summary"),
             (json.dumps({**answer, "recommendations": [{
-                "finding_ids": ["private-payload"], "explanation": "Review", "action": "Update",
+                "finding_ids": ["private-payload"], "root_cause": "Review", "action": "Update", "verification": "Rescan",
             }]}), "unobserved evidence in recommendation 1"),
         ]
         for text, diagnostic in cases:
