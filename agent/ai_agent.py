@@ -4,15 +4,19 @@ import html
 import json
 import os
 import re
+from collections import Counter
 from pathlib import Path
 
+from .assessment import assessment_text
 from .gemini_client import AgentError, DEFAULT_MODEL, GeminiClient
+from .preview import preview_user
 from .prompts import SYSTEM_PROMPT, USER_PROMPT
-from .tools import DECLARATIONS, ReportTools
+from .tools import DECLARATIONS, ReportTools, group_key
 
 MAX_ROUNDS = 5
 MAX_CALLS = 8
 MAX_RECOMMENDATIONS = 6
+REVIEW_FIELDS = ("root_cause", "action", "verification")
 RULE_ACTIONS = {
     "CODE-001": "Đọc mật khẩu từ biến môi trường hoặc trình quản lý bí mật.",
     "CODE-002": "Đọc khóa từ biến môi trường hoặc trình quản lý bí mật.",
@@ -82,7 +86,7 @@ def validate_answer(text, observed_ids, blocking_ids=frozenset()):
     cited_ids = set()
     for index, item in enumerate(items, 1):
         field = f"recommendation {index}"
-        if not isinstance(item, dict) or set(item) != {"finding_ids", "explanation", "action"}:
+        if not isinstance(item, dict) or set(item) != {"finding_ids", *REVIEW_FIELDS}:
             raise AgentError(f"Model output did not match the schema for {field}")
         ids = item["finding_ids"]
         if not isinstance(ids, list) or not 1 <= len(ids) <= 12:
@@ -90,7 +94,7 @@ def validate_answer(text, observed_ids, blocking_ids=frozenset()):
         if not all(isinstance(identifier, str) and identifier in observed_ids for identifier in ids):
             raise AgentError(f"Model output cited unobserved evidence in {field}")
         cited_ids.update(ids)
-        for key in ("explanation", "action"):
+        for key in REVIEW_FIELDS:
             validate_text(item[key], f"{field} {key}")
     if blocking_ids and not cited_ids.intersection(blocking_ids):
         raise AgentError("Model output omitted evidence contributing to the policy block")
@@ -181,6 +185,8 @@ def evidence_text(row, locations):
         fields.append(f"{path}:{line}" if line is not None else path)
     else:
         fields.extend(row[k] for k in ("vulnerability_id", "package", "installed_version", "fixed_version"))
+    if "assessment" in row:
+        fields.append(assessment_text(row["assessment"]))
     return " | ".join(fields)
 
 
@@ -209,6 +215,26 @@ def fallback_lines(tools):
     return lines
 
 
+def coverage_lines(tools, answer):
+    if not tools.groups:
+        return []
+    cited = {fid for rec in answer["recommendations"] for fid in rec["finding_ids"]} if answer else set()
+    sampled = Counter(group_key(r) for r in tools.rows if r["id"] in tools.seen)
+    referenced = Counter(group_key(r) for r in tools.rows if r["id"] in cited)
+    lines = ["", "### Phạm vi phân tích", "",
+             "| Nhóm | Chặn theo policy | Tổng | Đã gửi cho AI | AI trích dẫn |",
+             "|---|---|---:|---:|---:|"]
+    missing = []
+    for group, info in sorted(tools.groups.items(), key=lambda item: not item[1]["blocking"]):
+        label = "Có" if info["blocking"] else "Không"
+        lines.append(f"| {group} | {label} | {info['count']} | {sampled[group]} | {referenced[group]} |")
+        if info["blocking"] and not referenced[group]:
+            missing.append(group)
+    if missing:
+        lines += ["", "**Nhóm chặn chưa có trích dẫn từ AI:** " + ", ".join(missing) + "."]
+    return lines
+
+
 def render_report(tools, status, model, answer=None, note=None):
     lines = ["## DockGuard AI analysis", "", f"**Security gate: {tools.decision}**", "",
              f"AI status: **{status}**", "", "Model: " + escaped(model), "",
@@ -230,13 +256,16 @@ def render_report(tools, status, model, answer=None, note=None):
     if tools.blocking_ids:
         lines.append(f"Evidence contributing to a policy block: "
                      f"{len(tools.seen & tools.blocking_ids)} / {len(tools.blocking_ids)} findings.")
+    lines.extend(coverage_lines(tools, answer))
     lines += ["", "### AI recommendations (advisory only)", ""]
     if answer:
         lines += [literal(answer["summary"]), ""]
         by_id = {r["id"]: r for r in tools.rows}
         for i, item in enumerate(answer["recommendations"], 1):
-            lines += [f"#### Recommendation {i}", "", literal(item["explanation"]), "",
-                      literal(item["action"]), "", "Evidence:", ""]
+            lines += [f"#### Recommendation {i}", "", "**Nguyên nhân và tác động**", "",
+                      literal(item["root_cause"]), "", "**Cách khắc phục**", "",
+                      literal(item["action"]), "", "**Cách kiểm chứng**", "",
+                      literal(item["verification"]), "", "Evidence:", ""]
             for fid in dict.fromkeys(item["finding_ids"]):
                 lines.append(literal(evidence_text(by_id[fid], tools.local_locations)))
             lines.append("")
@@ -257,12 +286,22 @@ def read_report(path):
     return json.loads(raw)
 
 
+def same_file(left, right):
+    return left.resolve() == right.resolve() or (left.exists() and right.exists() and left.samefile(right))
+
+
 def main():
     parser = argparse.ArgumentParser(description="DockGuard read-only AI review")
     parser.add_argument("--report", type=Path, default=Path("reports/security-report.json"))
     parser.add_argument("--output", type=Path, default=Path("reports/ai-report.md"))
+    parser.add_argument("--preview-uid", help="Preview a non-root runtime UID locally for DOCKER-001")
+    parser.add_argument("--dockerfile", type=Path, default=Path("Dockerfile"),
+                        help="Local file to compare with the scan when --preview-uid is set")
     args = parser.parse_args()
-    if args.report.resolve() == args.output.resolve():
+    if args.preview_uid is not None and same_file(args.dockerfile, args.output):
+        print("AI output must not overwrite the Dockerfile")
+        return 2
+    if same_file(args.report, args.output):
         print("AI output must not overwrite security report")
         return 2
     try:
@@ -286,6 +325,8 @@ def main():
         except AgentError as exc:
             status, note = "error", str(exc)
     report = render_report(tools, status, model, answer, note)
+    if args.preview_uid is not None:
+        report += "\n### Bản vá thử nghiệm cục bộ\n\n" + preview_user(tools, args.dockerfile, args.preview_uid) + "\n"
     try:
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(report, encoding="utf-8")

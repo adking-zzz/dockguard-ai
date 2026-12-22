@@ -1,6 +1,9 @@
 """Bounded, read-only access to normalized scanner findings (not raw source)."""
 import re
 from collections import Counter
+from copy import deepcopy
+
+from .assessment import assessment_for
 
 SCANNERS = ("code_scanner", "docker_scanner", "trivy_scanner")
 LEVELS = ("CRITICAL", "HIGH", "UNKNOWN", "MEDIUM", "LOW")
@@ -17,13 +20,13 @@ RULE_TEXT = {
 }
 
 DECLARATIONS = [
-    {"name": "get_scan_summary", "description": "Get the authoritative gate decision, scanner statuses, counts and blocking reasons."},
-    {"name": "list_findings", "description": "Read a bounded page of actual findings, with policy blockers first. Use scanner and severity filters. Finding IDs can be cited in recommendations.",
+    {"name": "get_scan_summary", "description": "Get the gate decision, scanner statuses, counts, blocking reasons and finding groups across all pages."},
+    {"name": "list_findings", "description": "Read findings with available baseline risk or CVSS, sampling each blocking group first. Use scanner and severity filters. Finding IDs can be cited in recommendations.",
      "parameters": {"type": "OBJECT", "properties": {
          "scanner": {"type": "STRING", "enum": ["all", *SCANNERS]},
          "severity": {"type": "STRING", "enum": ["all", *LEVELS]},
          "offset": {"type": "INTEGER", "description": "Zero-based starting index, defaults to 0"},
-         "limit": {"type": "INTEGER", "description": "1 to 12, defaults to 8"},
+         "limit": {"type": "INTEGER", "description": "1 to 12, defaults to 12"},
      }}},
 ]
 
@@ -47,6 +50,10 @@ def safe_reason(value):
     if any(re.fullmatch(pattern, value) for pattern in patterns):
         return value
     return "Other policy violation (see local report)"
+
+
+def group_key(row):
+    return "Image " + row["severity"] if row["scanner"] == "trivy_scanner" else row["rule_id"]
 
 
 class ReportTools:
@@ -88,6 +95,9 @@ class ReportTools:
                     raise ValueError("Invalid finding")
                 fid = f"F{len(self.rows) + 1:04d}"
                 row = {"id": fid, "scanner": scanner, "rule_id": f["rule_id"], "severity": f["severity"]}
+                assessment = assessment_for(f)
+                if assessment:
+                    row["assessment"] = assessment
                 if scanner == "trivy_scanner":
                     for field in ("vulnerability_id", "package", "installed_version", "fixed_version"):
                         row[field] = safe_metadata(f.get(field))
@@ -103,9 +113,16 @@ class ReportTools:
                 if row["blocking"]:
                     self.blocking_ids.add(fid)
                 self.rows.append(row)
-        self.rows.sort(key=lambda r: (r["id"] not in self.blocking_ids,
-                                      r["scanner"] == "trivy_scanner",
-                                      LEVELS.index(r["severity"]), not r.get("fixed_version"), r["id"]))
+        # Keep stable IDs. A single noisy rule should not hide every other blocker.
+        self.rows.sort(key=lambda r: (r["scanner"] == "trivy_scanner", LEVELS.index(r["severity"]),
+                                      not r.get("fixed_version")))
+        self.groups = {}
+        for row in self.rows:
+            group = self.groups.setdefault(group_key(row), {
+                "count": 0, "blocking": row["blocking"], "first": row["id"],
+            })
+            group["count"] += 1
+        self.rows.sort(key=lambda r: (not r["blocking"], self.groups[group_key(r)]["first"] != r["id"]))
 
     def get_scan_summary(self):
         counts = Counter(r["severity"] for r in self.rows if r["scanner"] == "trivy_scanner")
@@ -113,9 +130,11 @@ class ReportTools:
                 "scanners": {s: v.copy() for s, v in self.statuses.items()},
                 "image_counts": {level: counts[level] for level in LEVELS}
                 if self.statuses["trivy_scanner"]["status"] == "success" else None,
+                "finding_groups": {name: {"count": g["count"], "blocking": g["blocking"]}
+                                   for name, g in self.groups.items()},
                 "total_findings": len(self.rows), "blocking_findings": len(self.blocking_ids)}
 
-    def list_findings(self, scanner="all", severity="all", offset=0, limit=8):
+    def list_findings(self, scanner="all", severity="all", offset=0, limit=12):
         if scanner not in ("all", *SCANNERS) or severity not in ("all", *LEVELS):
             raise ValueError("Invalid filter")
         if type(offset) is not int or offset < 0 or type(limit) is not int or not 1 <= limit <= 12:
@@ -124,7 +143,7 @@ class ReportTools:
                 and (severity == "all" or r["severity"] == severity)]
         page = rows[offset:offset + limit]
         self.seen.update(r["id"] for r in page)
-        return {"total": len(rows), "findings": [r.copy() for r in page],
+        return {"total": len(rows), "findings": deepcopy(page),
                 "next_offset": offset + len(page) if offset + len(page) < len(rows) and page else None}
 
     def call(self, name, args):

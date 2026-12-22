@@ -12,11 +12,13 @@ else:
 
 
 def read_instructions(path: Path):
+    yield from _instructions(path.read_text(encoding="utf-8-sig"))
+
+
+def _instructions(source: str):
     parts = []
     start_line = 0
-    for number, raw in enumerate(
-        path.read_text(encoding="utf-8-sig").splitlines(), 1
-    ):
+    for number, raw in enumerate(source.splitlines(), 1):
         line = raw.strip()
         if not line or line.startswith("#"):
             if re.match(r"#\s*escape\s*=", line, re.I):
@@ -39,6 +41,11 @@ def read_instructions(path: Path):
 
 
 def scan_file(path: Path) -> list[dict]:
+    return scan_text(path.read_text(encoding="utf-8-sig"), path)
+
+
+def scan_text(source: str, path: Path) -> list[dict]:
+    """Use the same checks for the original file and an in-memory preview."""
     findings = []
     stages = set()
     from_line = user = user_line = None
@@ -50,7 +57,7 @@ def scan_file(path: Path) -> list[dict]:
             **assess(rule_id), "message": message,
         })
 
-    for line, instruction, value in read_instructions(path):
+    for line, instruction, value in _instructions(source):
         if instruction == "FROM":
             words = shlex.split(value)
             words = [w for w in words if not w.startswith("--")]

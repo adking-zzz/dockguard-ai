@@ -19,6 +19,24 @@ python -m agent.ai_agent --report reports/security-report.json --output reports/
 
 The report and output paths must be different. The default input is `reports/security-report.json`; the default output is `reports/ai-report.md`.
 
+## Reading the advisory
+
+The Vietnamese recommendations separate the likely cause and impact, the proposed action, and a verification step. Treat causal explanations as hypotheses to review. The evidence lines display the actual scanner values even when the model is unavailable.
+
+The coverage table groups Python and Dockerfile findings by rule and image findings by Trivy severity. It distinguishes the total, distinct IDs returned by tools and distinct IDs cited by the model. For example, six HIGH findings and one citation leave five findings to review. The report flags blocking groups with zero citations. A citation establishes that the agent saw a finding. It does not prove the recommendation is correct.
+
+## Local Dockerfile preview
+
+Run the CLI from the same working directory as the gate. Pass the same Dockerfile path and an explicit numeric UID suitable for the application.
+
+```sh
+python -m agent.ai_agent --report reports/security-report.json --dockerfile Dockerfile --preview-uid 10001
+```
+
+This optional CLI feature works offline and supports `DOCKER-001` only. It reads the explicitly selected file (up to 256 KiB, no symlink), compares rule IDs, severity, paths and lines against the report, then tries appending a final `USER` instruction in memory. This check compares findings and does not establish file identity. Re-scan if the file has changed.
+
+The advisory shows an insertion with no surrounding source lines only when the target finding disappears and all other findings match. The model never receives the Dockerfile or the proposed UID. No files are patched, no commands from the model are run, and no image is built. Check filesystem permissions and application startup, rebuild the image and rerun the full gate after applying any change.
+
 ## Function calling
 
 ```mermaid
@@ -46,10 +64,10 @@ The initial model round requires `get_scan_summary`. If findings exist, the loop
 
 | Tool | Arguments | Result |
 |---|---|---|
-| `get_scan_summary` | None | Gate decision, reasons, scanner statuses, counts |
+| `get_scan_summary` | None | Gate decision, reasons, scanner statuses, counts and blocking status by group |
 | `list_findings` | `scanner`, `severity`, `offset`, `limit` | Matching evidence IDs and selected metadata, with pagination |
 
-`list_findings` defaults to eight results and accepts one to twelve results per call. It puts findings associated with a blocking rule or an exceeded image threshold first. Within each group it prioritizes code/Dockerfile findings and severity, then favors package findings with a reported fixed version at the same severity. The agent only executes allowlisted tool names and supported arguments.
+`list_findings` defaults to twelve results and accepts one to twelve results per call. Blocking findings come first. Within each priority tier the first example of each group precedes duplicates. For packages at the same severity, a reported fixed version takes priority. The agent only executes allowlisted tool names and supported arguments.
 
 ## Boundaries and validation
 
@@ -63,9 +81,9 @@ The initial model round requires `get_scan_summary`. If findings exist, the loop
 | HTTP response size | 1,000,000 bytes |
 | HTTP request timeout | 45 seconds |
 
-The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `explanation` and `action`. Referenced IDs must have been returned by an actual tool call. When the report contains blocking evidence, the response must cite at least one such finding. The advisory shows how many distinct findings the tools returned, including coverage of findings contributing to a policy block when present. A developer must review the substance of the advice.
+The prompt requests JSON containing exactly `summary`, `recommendations` and `limitations`. Each recommendation must have `finding_ids`, `root_cause`, `action` and `verification`. Referenced IDs must have been returned by an actual tool call. When the report contains blocking evidence, the response must cite at least one such finding. The advisory shows how many distinct findings the tools returned, including coverage of findings contributing to a policy block when present. A developer must review the substance of the advice.
 
-Only selected metadata is sent to Gemini: rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
+Gemini receives selected metadata including rule IDs, severity, line numbers, vulnerability identifiers, package names and versions, counts and restricted reasons. Custom risk scores must match the local rule profile. The agent uses the local rationale and never forwards free-form rationale text from a report. For image findings it includes up to three valid source/score pairs with canonical CVSS v3 base vectors where available. Missing or inconsistent optional assessments are omitted. Trivy severity still drives the image policy. The agent does not deliberately send raw source, raw secret values or source paths. Local paths are retained for rendering evidence in the local report. Package metadata may itself be confidential, so review data handling requirements before enabling the service.
 
 ## Reliability and failure behavior
 

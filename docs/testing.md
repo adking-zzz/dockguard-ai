@@ -9,7 +9,7 @@ python -m pip install -r requirements-dockguard.txt
 python -m unittest discover -s tests -v
 ```
 
-The suite contains 79 tests.
+The suite contains 90 tests.
 
 | Test module | Tests | Coverage |
 |---|---:|---|
@@ -21,7 +21,8 @@ The suite contains 79 tests.
 | `test_security_gate.py` | 10 | Gate orchestration, scan errors, SARIF, directory scope, optional Python and enforced image policy |
 | `test_ai_agent.py` | 19 | Tool access, blocking-evidence validation, advisory fallback, and reports without a Python scan |
 | `test_agent_reliability.py` | 10 | Retry budget, HTTP failures, candidate diagnostics, model-specific configuration |
-| Total | 79 | |
+| `test_remediation.py` | 11 | Risk and CVSS filtering, sampling, citation coverage, structured advice and local Dockerfile preview |
+| Total | 90 | |
 
 Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the suite alone does not prove that live external services are working.
 
