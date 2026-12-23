@@ -4,9 +4,13 @@ Automated security gate for Docker projects in GitHub Actions. DockGuard checks 
 
 ## Project 1 demo
 
-Open [DockGuard-Demo.html](docs/DockGuard-Demo.html) on GitHub, choose **Download raw file** and open the downloaded file in your browser. The Vietnamese demo runs offline without Docker or an API key.
+[![Live Demo](docs/assets/live-demo.svg)](https://adking-zzz.github.io/dockguard-ai/)
 
-Compare CVSS scores from different sources, change the HIGH threshold to see PASS or FAIL, and read a saved Gemini report. The Python patch example uses a handwritten response. [See the demo walkthrough](docs/testing.md#offline-demo).
+Try the [interactive demo in Vietnamese](https://adking-zzz.github.io/dockguard-ai/) without installing Docker or configuring Gemini. Set the HIGH limit to zero to see the gate switch from PASS to FAIL.
+
+[![DockGuard shows a passing gate with one HIGH finding and CVSS scores from NVD and Red Hat](docs/assets/dockguard-preview.png)](https://adking-zzz.github.io/dockguard-ai/)
+
+[Demo walkthrough](docs/README.md) · [Offline HTML](docs/DockGuard-Demo.html) · [Testing and validation](docs/testing.md)
 
 ### Integration runs
 
