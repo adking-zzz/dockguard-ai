@@ -4,7 +4,11 @@ Automated security gate for Docker projects in GitHub Actions. DockGuard checks 
 
 ## Project 1 demo
 
-See the [demo walkthrough](docs/demo.md) for the presentation sequence, report locations, and instructions to rerun the integration workflow after artifacts expire.
+Open [DockGuard-Demo.html](docs/DockGuard-Demo.html) on GitHub, choose **Download raw file** and open the downloaded file in your browser. The Vietnamese demo runs offline without Docker or an API key.
+
+Compare CVSS scores from different sources, change the HIGH threshold to see PASS or FAIL, and read a saved Gemini report. The Python patch example uses a handwritten response. [See the demo walkthrough](docs/testing.md#offline-demo).
+
+### Integration runs
 
 - Open the [integration run](https://github.com/adking-zzz/dockguard-ai/actions/runs/48732847786) and download `dockguard-action-integration` from **Artifacts** while it is available.
 - In `clean/`, `security-report.json` records `PASS` for the selected Python service. In `blocked/`, it records `FAIL` and the blocking rule `CODE-001`. The blocked SARIF report locates the synthetic credential at `services/api/config/settings.py:3`.

@@ -27,11 +27,15 @@ The suite contains 105 tests.
 
 Docker, Trivy and Gemini interactions are mocked in relevant tests. Passing the suite alone does not prove that live external services are working.
 
+## Offline demo
+
+Download [DockGuard-Demo.html](DockGuard-Demo.html) and open the file in a browser. It embeds the Trivy and Gemini reports from [Docker CI](https://github.com/adking-zzz/dockguard-ai/actions/runs/51004141395). The original policy allows five HIGH findings. Set the limit to zero to see the one HIGH finding block release, then reset it to restore PASS. The Python patch tab uses a separate offline example with a handwritten response.
+
 ## Composite Action integration
 
 The [integration workflow](../.github/workflows/action-integration.yml) builds images for two independent Git repositories. The Python monorepo fixture verifies that `source-dir` selects one service, returns FAIL for a synthetic credential inside that service, and keeps the repository-relative file and line in SARIF. The Node.js fixture verifies that `auto` allows a source scope without Python while still running Dockerfile and Trivy. Fixture policies isolate these regressions from changes in the Trivy database. The job runs locally built images through the gate without registry credentials.
 
-The Node.js fixture also checks that changing the Dockerfile under review to `USER 0` triggers `DOCKER-001` while Trivy still succeeds against the original locally built image. See the [demo walkthrough](demo.md) for the report locations and re-run instructions.
+The Node.js fixture also checks that changing the Dockerfile under review to `USER 0` triggers `DOCKER-001` while Trivy still succeeds against the original locally built image.
 
 This workflow verifies the separate caller and Action paths on a GitHub runner. To validate private-repository distribution, run the README example from an authorized separate GitHub repository using a commit SHA that contains `action.yml`.
 
